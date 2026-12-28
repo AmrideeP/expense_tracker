@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Debt — Expense Tracker</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header class="header">
+        <div>
+          <h1>Debt &amp; Loans</h1>
+        </div>
+        <div class="header-actions">
+          <nav class="page-nav" aria-label="Pages">
+            <a class="page-nav-link" href="/">Transactions <svg class="nav-tab-icon nav-icon-tx" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 16V4m0 0L3 8m4-4l4 4"/><path d="M17 8v12m0 0l4-4m-4 4l-4-4"/></svg></a>
+            <a class="page-nav-link" href="/assets.html">Assets <svg class="nav-tab-icon nav-icon-assets" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M3 10h18"/><path d="M12 3l9 7H3l9-7z"/><path d="M6 10v11"/><path d="M10 10v11"/><path d="M14 10v11"/><path d="M18 10v11"/></svg></a>
+            <a class="page-nav-link active" href="/debt.html" aria-current="page">Debt <svg class="nav-tab-icon nav-icon-debt" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></a>
+            <a class="page-nav-link" href="/fixed.html">Fixed Expenses <svg class="nav-tab-icon nav-icon-fixed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg></a>
+            <a class="page-nav-link" href="/wishlist.html">Wishlist <svg class="wishlist-heart-icon" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></a>
+            <a class="page-nav-link" href="/stats.html">Statistics <svg class="nav-tab-icon nav-icon-stats" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg></a>
+          </nav>
+          <a class="btn btn-secondary" href="/api/export" id="download-csv-link">
+            Download CSV
+          </a>
+        </div>
+      </header>
+
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+      <section class="summary-grid" aria-label="Debt summary">
+        <div class="card summary-card expense-card">
+          <span class="label">Total Amount Due</span>
+          <strong class="value" id="debt-total-due">₹0.00</strong>
+          <span class="meta" id="debt-loan-count">0 active loans</span>
+        </div>
+        <div class="card summary-card balance-card">
+          <span class="label">Total Monthly EMI</span>
+          <strong class="value" id="debt-total-emi">₹0.00</strong>
+          <span class="meta">Combined monthly payment</span>
+        </div>
+        <div class="card summary-card withdrawal-card">
+          <span class="label">Interest / Month</span>
+          <strong class="value" id="debt-total-interest">₹0.00</strong>
+          <span class="meta">At current ROI rates</span>
+        </div>
+        <div class="card summary-card">
+          <span class="label">Avg ROI (Weighted)</span>
+          <strong class="value" id="debt-weighted-roi">0.00%</strong>
+          <span class="meta">Annual interest rate</span>
+        </div>
+      </section>
+
+      <section class="card list-card" aria-label="Active loans">
+        <div class="list-toolbar debt-list-toolbar">
+          <div>
+            <h2 class="stats-title">Active Loans</h2>
+            <p class="helper-text">
+              Click the pencil icon on any loan to edit its amount due, ROI, tenure, or EMI.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="add-loan-icon-btn"
+            id="open-add-debt-modal-btn"
+            title="Add Loan"
+            aria-label="Add Loan"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14" />
+              <path d="M5 12h14" />
+            </svg>
+          </button>
+        </div>
+
+        <div id="debt-list" class="debt-list"></div>
+      </section>
+    </div>
+
+    <dialog id="add-debt-modal" class="modal modal-wide" aria-labelledby="add-debt-modal-title">
+      <div class="modal-header">
+        <h2 id="add-debt-modal-title">Add Loan</h2>
+        <button type="button" class="icon-btn" id="close-add-debt-modal-btn" aria-label="Close">
+          &times;
+        </button>
+      </div>
+      <div class="modal-body">
+        <form id="debt-form" class="edit-debt-form">
+          <div class="field field-wide">
+            <label for="debt-name">Loan Name</label>
+            <input
+              type="text"
+              id="debt-name"
+              placeholder="e.g. Education Loan"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="debt-lender">Lender (optional)</label>
+            <input
+              type="text"
+              id="debt-lender"
+              placeholder="e.g. SBI"
+            />
+          </div>
+          <div class="field">
+            <label for="debt-total-input">Amount Due (₹)</label>
+            <input
+              type="text"
+              inputmode="decimal"
+              autocomplete="off"
+              id="debt-total-input"
+              placeholder="e.g. 28,50,000"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="debt-roi-input">ROI (% / yr)</label>
+            <input
+              type="number"
+              id="debt-roi-input"
+              step="0.01"
+              min="0"
+              max="100"
+              placeholder="8.50"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="debt-months-input">Months Left (auto / default 60)</label>
+            <input
+              type="number"
+              id="debt-months-input"
+              step="1"
+              min="1"
+              placeholder="Default: 60"
+            />
+          </div>
+          <div class="field field-wide">
+            <label for="debt-emi-input">EMI ₹ (auto at floating ROI if blank)</label>
+            <input
+              type="text"
+              inputmode="decimal"
+              autocomplete="off"
+              id="debt-emi-input"
+              placeholder="Auto-calculated"
+            />
+          </div>
+          <div class="field field-wide">
+            <label for="debt-notes">Notes (optional)</label>
+            <input
+              type="text"
+              id="debt-notes"
+              placeholder="Floating / fixed rate, due date…"
+            />
+          </div>
+          <div class="edit-preview field-wide" id="add-debt-preview" hidden>
+            <span>EMI / Mo: <strong id="add-preview-emi">₹0.00</strong></span>
+            <span>Months Left: <strong id="add-preview-months">60 mo</strong></span>
+            <span>Interest / Mo: <strong id="add-preview-interest">₹0.00</strong></span>
+            <span class="preview-note" id="add-preview-note"></span>
+          </div>
+          <div class="modal-actions field-wide">
+            <button type="button" class="btn btn-secondary" id="cancel-add-debt-btn">
+              Cancel
+            </button>
+            <button type="submit" class="btn btn-primary">
+              Add Loan
+            </button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="edit-debt-modal" class="modal modal-wide" aria-labelledby="edit-debt-modal-title">
+      <div class="modal-header">
+        <h2 id="edit-debt-modal-title">Edit Loan Details</h2>
+        <button type="button" class="icon-btn" id="close-edit-debt-modal-btn" aria-label="Close">
+          &times;
+        </button>
+      </div>
+      <div class="modal-body">
+        <form id="edit-debt-form" class="edit-debt-form">
+          <div class="field field-wide">
+            <label for="edit-debt-name">Loan Name</label>
+            <input type="text" id="edit-debt-name" required />
+          </div>
+          <div class="field">
+            <label for="edit-debt-lender">Lender</label>
+            <input type="text" id="edit-debt-lender" placeholder="Optional" />
+          </div>
+          <div class="field">
+            <label for="edit-debt-total">Amount Due (₹)</label>
+            <input type="text" inputmode="decimal" autocomplete="off" id="edit-debt-total" required />
+          </div>
+          <div class="field">
+            <label for="edit-debt-roi">ROI (% / yr)</label>
+            <input type="number" id="edit-debt-roi" step="0.01" min="0" max="100" required />
+          </div>
+          <div class="field">
+            <label for="edit-debt-months">Months Left (0 if paid off / default 60)</label>
+            <input type="number" id="edit-debt-months" step="1" min="0" placeholder="Default: 60" />
+          </div>
+          <div class="field field-wide">
+            <label for="edit-debt-emi">EMI ₹ (leave blank to auto-calculate at floating ROI)</label>
+            <input type="text" inputmode="decimal" autocomplete="off" id="edit-debt-emi" placeholder="Auto-calculated from ROI &amp; tenure" />
+          </div>
+          <div class="field field-wide">
+            <label for="edit-debt-notes">Notes</label>
+            <input type="text" id="edit-debt-notes" placeholder="Optional notes" />
+          </div>
+          <div class="edit-preview field-wide" id="edit-debt-preview">
+            <span>EMI / Mo: <strong id="edit-preview-emi">₹0.00</strong></span>
+            <span>Months Left: <strong id="edit-preview-months">60 mo</strong></span>
+            <span>Interest / Mo: <strong id="edit-preview-interest">₹0.00</strong></span>
+            <span class="preview-note" id="edit-preview-note"></span>
+          </div>
+          <div class="modal-actions field-wide">
+            <button type="button" class="btn btn-secondary" id="cancel-edit-debt-btn">
+              Cancel
+            </button>
+            <button type="submit" class="btn btn-primary">
+              Save Changes
+            </button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="payment-debt-modal" class="modal" aria-labelledby="payment-debt-modal-title">
+      <div class="modal-header">
+        <h2 id="payment-debt-modal-title">Add Loan Payment</h2>
+        <button type="button" class="icon-btn" id="close-payment-modal-btn" aria-label="Close">
+          &times;
+        </button>
+      </div>
+      <div class="modal-body">
+        <form id="payment-debt-form" class="edit-debt-form">
+          <p class="helper-text field-wide" id="payment-debt-subtitle"></p>
+          <div class="field">
+            <label for="payment-date-input">Date</label>
+            <input type="date" id="payment-date-input" required />
+          </div>
+          <div class="field">
+            <label for="payment-amount-input">Amount (₹)</label>
+            <input
+              type="text"
+              inputmode="decimal"
+              autocomplete="off"
+              id="payment-amount-input"
+              placeholder="e.g. 25,000"
+              required
+            />
+          </div>
+          <div class="quick-fill-row field-wide">
+            <button type="button" class="btn btn-secondary btn-sm" id="quick-fill-emi-btn">
+              Use EMI
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="quick-fill-full-btn">
+              Pay Full Due
+            </button>
+          </div>
+          <div class="field field-wide">
+            <label for="payment-notes-input">Note (optional)</label>
+            <input
+              type="text"
+              id="payment-notes-input"
+              placeholder="e.g. Part prepayment, monthly principal"
+            />
+          </div>
+          <div class="edit-preview field-wide" id="payment-preview">
+            <span>New Principal Due: <strong id="payment-preview-due">₹0.00</strong></span>
+            <span>New Interest / Mo: <strong id="payment-preview-interest">₹0.00</strong></span>
+            <span class="preview-note" id="payment-preview-note"></span>
+          </div>
+          <div class="modal-actions field-wide">
+            <button type="button" class="btn btn-secondary" id="cancel-payment-btn">
+              Cancel
+            </button>
+            <button type="submit" class="btn btn-purchase">
+              Record Payment
+            </button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="delete-payment-modal" class="modal" aria-labelledby="delete-payment-modal-title">
+      <div class="modal-header">
+        <h2 id="delete-payment-modal-title">Delete Payment Transaction</h2>
+        <button type="button" class="icon-btn" id="close-delete-payment-modal-btn" aria-label="Close">
+          &times;
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="delete-payment-modal-message" class="confirm-message"></p>
+        <p class="helper-text delete-warning-text">
+          <strong>Warning:</strong> This payment transaction will be permanently deleted and <strong>cannot be recovered</strong>. The amount will be added back to the loan's principal due.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="cancel-delete-payment-btn">
+            Cancel
+          </button>
+          <button type="button" class="btn btn-danger" id="confirm-delete-payment-btn">
+            Confirm Delete
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="delete-debt-modal" class="modal" aria-labelledby="delete-debt-modal-title">
+      <div class="modal-header">
+        <h2 id="delete-debt-modal-title">Delete Loan</h2>
+        <button type="button" class="icon-btn" id="close-delete-debt-modal-btn" aria-label="Close">
+          &times;
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="delete-debt-modal-message" class="confirm-message"></p>
+        <p class="helper-text delete-warning-text">
+          <strong>Warning:</strong> This loan and its payment history will be permanently deleted and <strong>cannot be recovered</strong>.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="cancel-delete-debt-btn">
+            Cancel
+          </button>
+          <button type="button" class="btn btn-danger" id="confirm-delete-debt-btn">
+            Confirm Delete
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <script src="common.js"></script>
+    <script src="debt.js"></script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+# Personal financial data
+*.csv
+
+# Python / OS files
+__pycache__/
+*.pyc
+.DS_Store
