@@ -71,6 +71,7 @@ FIXED_COMPLETION_CSV_HEADERS = [
     "amount",
     "expense_id",
 ]
+PROFILE_CSV_HEADERS = ["id", "name", "updated_at"]
 DELETED_RETENTION_DAYS = 90
 DEFAULT_REMAINING_MONTHS = 60
 MAX_JSON_BODY_BYTES = 5 * 1024 * 1024
@@ -94,6 +95,7 @@ class CSVStore:
         self.assets_path = self._derive_assets_path(self.csv_path)
         self.fixed_path = self._derive_fixed_path(self.csv_path)
         self.fixed_completions_path = self._derive_fixed_completions_path(self.csv_path)
+        self.profile_path = self._derive_profile_path(self.csv_path)
         self._ensure_file(self.csv_path, CSV_HEADERS)
         self._ensure_file(self.deleted_path, DELETED_CSV_HEADERS)
         self._ensure_file(self.wishlist_path, WISHLIST_CSV_HEADERS)
@@ -102,6 +104,7 @@ class CSVStore:
         self._ensure_file(self.assets_path, ASSET_CSV_HEADERS)
         self._ensure_file(self.fixed_path, FIXED_CSV_HEADERS)
         self._ensure_file(self.fixed_completions_path, FIXED_COMPLETION_CSV_HEADERS)
+        self._ensure_file(self.profile_path, PROFILE_CSV_HEADERS)
         with self._lock:
             self._read_deleted_unlocked()
 
@@ -132,6 +135,10 @@ class CSVStore:
     @staticmethod
     def _derive_fixed_completions_path(csv_path: Path) -> Path:
         return csv_path.with_name(f"{csv_path.stem}_fixed_completions.csv")
+
+    @staticmethod
+    def _derive_profile_path(csv_path: Path) -> Path:
+        return csv_path.with_name(f"{csv_path.stem}_profile.csv")
 
     @staticmethod
     def compute_emi(principal: float, annual_roi: float, months: int) -> float:
@@ -1924,6 +1931,33 @@ class CSVStore:
             items = self._read_fixed_unlocked()
             return self._fixed_summary_unlocked(month_key, items, kept_comp)
 
+    def _read_profile_unlocked(self) -> dict[str, str]:
+        self._ensure_file(self.profile_path, PROFILE_CSV_HEADERS)
+        with self.profile_path.open("r", newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh)
+            for raw in reader:
+                name = (raw.get("name") or "").strip()
+                updated_at = (raw.get("updated_at") or "").strip()
+                if name:
+                    return {"name": name, "updated_at": updated_at}
+        return {"name": "", "updated_at": ""}
+
+    def get_profile(self) -> dict[str, str]:
+        with self._lock:
+            return self._read_profile_unlocked()
+
+    def update_profile(self, payload: dict[str, object]) -> dict[str, str]:
+        name = str(payload.get("name", "")).strip()
+        if not name:
+            raise ValueError("User name is required.")
+        if len(name) > 80:
+            raise ValueError("User name must be 80 characters or fewer.")
+        updated_at = self._now_iso()
+        record = {"id": "default", "name": name, "updated_at": updated_at}
+        with self._lock:
+            self._atomic_write_csv(self.profile_path, PROFILE_CSV_HEADERS, [record])
+        return {"name": name, "updated_at": updated_at}
+
     def read_raw_bytes(self) -> bytes:
         with self._lock:
             self._ensure_file(self.csv_path)
@@ -1996,6 +2030,10 @@ def make_handler(store: CSVStore):
                     self._send_json(200, store.get_assets())
                     return
 
+                if path == "/api/profile":
+                    self._send_json(200, store.get_profile())
+                    return
+
                 if path == "/api/fixed":
                     qs = parse_qs(parsed.query)
                     month_param = qs.get("month", [""])[0]
@@ -2036,6 +2074,12 @@ def make_handler(store: CSVStore):
                     payload = self._read_json_body()
                     record = store.add(payload)
                     self._send_json(201, {"transaction": record, **store.get_summary()})
+                    return
+
+                if path == "/api/profile":
+                    payload = self._read_json_body()
+                    result = store.update_profile(payload)
+                    self._send_json(200, result)
                     return
 
                 if path == "/api/transactions/undo":

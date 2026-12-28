@@ -194,3 +194,221 @@ function getAdjacentMonthKey(monthKey, delta) {
   const date = new Date(Number(yearStr), Number(monthStr) - 1 + delta, 1);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
+
+function initProfileWidget() {
+  const profileBtn = document.getElementById("profile-btn");
+  if (!profileBtn) return;
+
+  let currentName = "";
+  const modal = document.createElement("dialog");
+  modal.id = "profile-modal";
+  modal.className = "modal";
+  modal.setAttribute("aria-labelledby", "profile-modal-title");
+  modal.innerHTML = `
+    <div class="modal-header">
+      <h2 id="profile-modal-title">User Profile</h2>
+      <button type="button" class="icon-btn" id="close-profile-modal-btn" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="profile-display">
+        <div class="profile-avatar" id="profile-avatar" aria-hidden="true">?</div>
+        <div class="profile-info">
+          <span class="profile-label">Signed in as</span>
+          <strong class="profile-name-text" id="profile-name-text">Loading…</strong>
+        </div>
+      </div>
+      <form id="profile-form" class="profile-form">
+        <div class="field">
+          <label for="profile-name-input">User Name</label>
+          <input
+            type="text"
+            id="profile-name-input"
+            maxlength="80"
+            placeholder="Enter your name"
+            required
+          />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="cancel-profile-btn">Close</button>
+          <button type="submit" class="btn btn-primary" id="save-profile-btn">Save Name</button>
+        </div>
+      </form>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const closeBtn = modal.querySelector("#close-profile-modal-btn");
+  const cancelBtn = modal.querySelector("#cancel-profile-btn");
+  const avatarEl = modal.querySelector("#profile-avatar");
+  const nameTextEl = modal.querySelector("#profile-name-text");
+  const formEl = modal.querySelector("#profile-form");
+  const nameInputEl = modal.querySelector("#profile-name-input");
+  const saveBtnEl = modal.querySelector("#save-profile-btn");
+
+  const renderProfile = (name) => {
+    currentName = String(name || "").trim();
+    if (currentName) {
+      nameTextEl.textContent = currentName;
+      avatarEl.textContent = currentName[0].toUpperCase();
+      profileBtn.title = `Profile (${currentName})`;
+      profileBtn.setAttribute("aria-label", `Profile (${currentName})`);
+    } else {
+      nameTextEl.textContent = "Not set yet";
+      avatarEl.textContent = "?";
+      profileBtn.title = "Profile";
+      profileBtn.setAttribute("aria-label", "Profile");
+    }
+  };
+
+  const loadProfile = async () => {
+    try {
+      const res = await fetch("/api/profile");
+      if (!res.ok) return;
+      const data = await res.json();
+      renderProfile(data.name || "");
+    } catch (_err) {
+      // Non-blocking on initial load.
+    }
+  };
+
+  profileBtn.addEventListener("click", async () => {
+    await loadProfile();
+    nameInputEl.value = currentName;
+    modal.showModal();
+    if (!currentName) {
+      nameInputEl.focus();
+    }
+  });
+
+  const closeModal = () => {
+    if (modal.open) modal.close();
+  };
+
+  closeBtn.addEventListener("click", closeModal);
+  cancelBtn.addEventListener("click", closeModal);
+
+  formEl.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nextName = nameInputEl.value.trim();
+    if (!nextName) {
+      showToast("Please enter your name.", true);
+      nameInputEl.focus();
+      return;
+    }
+    await withBusy(saveBtnEl, async () => {
+      try {
+        const res = await fetch("/api/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: nextName }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not save profile.");
+        renderProfile(data.name);
+        closeModal();
+        showToast(`Saved profile name "${data.name}".`);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
+  loadProfile();
+}
+
+function initPageNavDropdown() {
+  const nav = document.querySelector(".page-nav");
+  if (!nav) return;
+
+  const links = [...nav.querySelectorAll(".page-nav-link")];
+  if (links.length === 0) return;
+
+  const activeLink = links.find((a) => a.classList.contains("active")) || links[0];
+  const activeSvg = activeLink.querySelector("svg");
+  const activeIconHtml = activeSvg ? activeSvg.outerHTML : "";
+  const activeLabel = activeLink.textContent.trim();
+
+  nav.classList.add("page-nav-dropdown");
+  nav.innerHTML = `
+    <button
+      type="button"
+      class="page-nav-trigger"
+      aria-haspopup="true"
+      aria-expanded="false"
+    >
+      <span class="page-nav-trigger-content">
+        ${activeIconHtml}
+        <span>${escapeHtml(activeLabel)}</span>
+      </span>
+      <svg class="page-nav-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </button>
+    <div class="page-nav-menu" role="menu" hidden>
+      ${links
+        .map((a) => {
+          const isActive = a === activeLink;
+          const svg = a.querySelector("svg");
+          const iconHtml = svg ? svg.outerHTML : "";
+          const label = a.textContent.trim();
+          const href = a.getAttribute("href") || "/";
+          return `
+            <a
+              class="page-nav-item ${isActive ? "active" : ""}"
+              href="${escapeHtml(href)}"
+              role="menuitem"
+              ${isActive ? 'aria-current="page"' : ""}
+            >
+              <span class="page-nav-item-main">
+                ${iconHtml}
+                <span>${escapeHtml(label)}</span>
+              </span>
+              ${
+                isActive
+                  ? '<svg class="page-nav-check" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>'
+                  : ""
+              }
+            </a>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+
+  const trigger = nav.querySelector(".page-nav-trigger");
+  const menu = nav.querySelector(".page-nav-menu");
+
+  const setOpen = (open) => {
+    menu.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+    nav.classList.toggle("is-open", open);
+  };
+
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setOpen(menu.hidden);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!nav.contains(e.target)) {
+      setOpen(false);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !menu.hidden) {
+      setOpen(false);
+      trigger.focus();
+    }
+  });
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => {
+    initPageNavDropdown();
+    initProfileWidget();
+  });
+} else {
+  initPageNavDropdown();
+  initProfileWidget();
+}
