@@ -1261,6 +1261,25 @@ html[data-theme="dark"] .toast {
   gap: 4px;
 }
 
+.btn-google {
+  background: #ffffff;
+  color: #1f2937;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: var(--shadow-sm);
+  min-height: 48px;
+  gap: 10px;
+}
+
+.btn-google:hover {
+  background: #f8fafc;
+}
+
+.auth-note {
+  margin: 16px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
 @media (min-width: 640px) {
   .sheet-backdrop {
     align-items: center;

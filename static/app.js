@@ -177,6 +177,9 @@ function openProfileSheet() {
 
     body.querySelector("#prof-signout-btn").addEventListener("click", async () => {
       await window.supabaseClient.auth.signOut();
+      AppStore.monthlyBudget = 0;
+      AppStore.profile = { name: "", monthly_budget: 0, updated_at: "" };
+      localStorage.removeItem("monthly_budget");
       closeSheet();
       showAuthScreen();
     });
@@ -515,10 +518,17 @@ async function showAppShell() {
   document.getElementById("app-shell").hidden = false;
   try {
     await AppStore.loadCore();
-    if (AppStore.profile && Number(AppStore.profile.monthly_budget) > 0) {
-      AppStore.monthlyBudget = Number(AppStore.profile.monthly_budget);
-      localStorage.setItem("monthly_budget", String(AppStore.monthlyBudget));
+    const { data: userData } = await window.supabaseClient.auth.getUser();
+    const userMeta = (userData && userData.user && userData.user.user_metadata) || {};
+    const googleName = String(userMeta.full_name || userMeta.name || "").trim();
+    if ((!AppStore.profile || !AppStore.profile.name) && googleName) {
+      AppStore.profile = {
+        ...AppStore.profile,
+        name: googleName,
+      };
     }
+    AppStore.monthlyBudget = Number((AppStore.profile && AppStore.profile.monthly_budget) || 0);
+    localStorage.setItem("monthly_budget", String(AppStore.monthlyBudget));
     const initialHash = window.location.hash.replace(/^#/, "") || "home";
     navigateTo(initialHash, false);
   } catch (err) {
@@ -551,56 +561,59 @@ async function bootstrapApp() {
 
   window.addEventListener("hashchange", () => {
     const h = window.location.hash.replace(/^#/, "");
-    if (h) navigateTo(h, false);
+    if (h && !["access_token", "error"].some((k) => h.startsWith(k))) {
+      navigateTo(h, false);
+    }
   });
 
-  // Auth form wiring
-  let isSignUp = false;
-  const authForm = document.getElementById("auth-form");
-  const toggleBtn = document.getElementById("auth-toggle-mode");
-  const submitBtn = document.getElementById("auth-submit-btn");
-  const subEl = document.getElementById("auth-subtitle");
-  const switchText = document.getElementById("auth-switch-text");
-
-  toggleBtn?.addEventListener("click", () => {
-    isSignUp = !isSignUp;
-    submitBtn.textContent = isSignUp ? "Create Account" : "Sign In";
-    subEl.textContent = isSignUp
-      ? "Create your private cloud finance account"
-      : "Sign in to sync your finances across devices";
-    switchText.textContent = isSignUp ? "Already have an account?" : "Don't have an account?";
-    toggleBtn.textContent = isSignUp ? "Sign In" : "Create Account";
-  });
-
-  authForm?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const email = document.getElementById("auth-email").value.trim();
-    const password = document.getElementById("auth-password").value;
-    submitBtn.disabled = true;
+  // Google Sign-In wiring
+  const googleBtn = document.getElementById("google-signin-btn");
+  googleBtn?.addEventListener("click", async () => {
+    googleBtn.disabled = true;
+    const labelSpan = googleBtn.querySelector("span");
+    if (labelSpan) labelSpan.textContent = "Redirecting to Google…";
     try {
-      if (isSignUp) {
-        const { data, error } = await window.supabaseClient.auth.signUp({ email, password });
-        if (error) throw error;
-        if (data?.session) {
-          showToast("Account created!");
-          await showAppShell();
-        } else {
-          showToast("Check your email to confirm your account!");
-        }
-      } else {
-        const { error } = await window.supabaseClient.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-        await showAppShell();
-      }
+      const { error } = await window.supabaseClient.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: window.location.origin,
+        },
+      });
+      if (error) throw error;
     } catch (err) {
       showToast(err.message, true);
-    } finally {
-      submitBtn.disabled = false;
+      googleBtn.disabled = false;
+      if (labelSpan) labelSpan.textContent = "Continue with Google";
+    }
+  });
+
+  // Surface any OAuth error returned in query/hash params
+  const qs = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const oauthErr =
+    qs.get("error_description") ||
+    hashParams.get("error_description") ||
+    qs.get("error") ||
+    hashParams.get("error");
+  if (oauthErr) {
+    showToast(oauthErr.replace(/\+/g, " "), true);
+    history.replaceState(null, "", window.location.pathname);
+  }
+
+  let appShown = false;
+  window.supabaseClient.auth.onAuthStateChange(async (event, session) => {
+    if (event === "SIGNED_IN" && session && !appShown) {
+      appShown = true;
+      await showAppShell();
+    } else if (event === "SIGNED_OUT") {
+      appShown = false;
+      showAuthScreen();
     }
   });
 
   const { data } = await window.supabaseClient.auth.getSession();
   if (data?.session) {
+    appShown = true;
     await showAppShell();
   } else {
     showAuthScreen();
