@@ -131,7 +131,7 @@ function renderActivityView(container) {
     ${listHtml}
 
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
-      <a href="/api/export" class="btn btn-secondary btn-sm" style="text-decoration:none;flex:1;">⬇ Export CSV</a>
+      <button type="button" class="btn btn-secondary btn-sm" id="act-export-csv" style="flex:1;">⬇ Export CSV</button>
       ${
         monthKey !== "all" && periodTx.length > 0 && !isDeletedTab
           ? `<button type="button" class="btn btn-danger btn-sm" id="act-delete-month" style="flex:1;">Delete ${escapeHtml(formatMonthLabel(monthKey))}</button>`
@@ -234,6 +234,11 @@ function renderActivityView(container) {
         showToast("Trash emptied");
       }
     );
+  });
+
+  container.querySelector("#act-export-csv")?.addEventListener("click", () => {
+    exportTransactionsCsv((AppStore.txData && AppStore.txData.transactions) || []);
+    showToast("CSV exported");
   });
 
   container.querySelector("#act-delete-month")?.addEventListener("click", () => {

@@ -225,6 +225,9 @@ function attachIndianCommaFormatter(inputEl) {
 }
 
 async function apiFetch(url, options = {}) {
+  if (window.SupabaseApi) {
+    return window.SupabaseApi.request(url, options);
+  }
   const resp = await fetch(url, {
     headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,

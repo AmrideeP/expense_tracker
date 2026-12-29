@@ -13,7 +13,30 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div class="app-shell">
+    <div id="auth-screen" class="auth-screen" hidden>
+      <div class="auth-card card">
+        <div class="auth-logo">💸</div>
+        <h1 class="auth-title">Expense Tracker</h1>
+        <p class="auth-subtitle" id="auth-subtitle">Sign in to sync your finances across devices</p>
+        <form id="auth-form" class="form-stack">
+          <div>
+            <label class="field-label" for="auth-email">Email</label>
+            <input class="input" id="auth-email" type="email" required autocomplete="email" placeholder="you@example.com" />
+          </div>
+          <div>
+            <label class="field-label" for="auth-password">Password</label>
+            <input class="input" id="auth-password" type="password" required minlength="6" autocomplete="current-password" placeholder="••••••••" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-block" id="auth-submit-btn">Sign In</button>
+        </form>
+        <div class="auth-switch">
+          <span id="auth-switch-text">Don't have an account?</span>
+          <button type="button" class="link-btn" id="auth-toggle-mode">Create Account</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="app-shell" id="app-shell" hidden>
       <header class="app-header">
         <div class="header-left">
           <div class="header-greeting" id="header-subtitle">Personal Finance</div>
@@ -128,6 +151,8 @@
       </div>
     </div>
 
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
+    <script src="/supabase-client.js"></script>
     <script src="/common.js"></script>
     <script src="/views/home.js"></script>
     <script src="/views/activity.js"></script>

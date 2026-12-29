@@ -138,7 +138,9 @@ function openProfileSheet() {
           <button type="button" class="btn btn-secondary btn-sm" id="prof-theme-btn">${isDark ? "On 🌙" : "Off ☀️"}</button>
         </div>
         <button type="submit" class="btn btn-primary btn-block">Save Settings</button>
-        <a href="/api/export" class="btn btn-secondary btn-block" style="text-decoration:none;">⬇ Export Transactions CSV</a>
+        <button type="button" class="btn btn-secondary btn-block" id="prof-export-btn">⬇ Export Transactions CSV</button>
+        <button type="button" class="btn btn-secondary btn-block" id="prof-sample-btn">✨ Load Sample Data</button>
+        <button type="button" class="btn btn-danger btn-block" id="prof-signout-btn">Sign Out</button>
       </form>
     `;
 
@@ -149,6 +151,34 @@ function openProfileSheet() {
       const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
       applyTheme(next);
       e.target.textContent = next === "dark" ? "On 🌙" : "Off ☀️";
+    });
+
+    body.querySelector("#prof-export-btn").addEventListener("click", () => {
+      exportTransactionsCsv((AppStore.txData && AppStore.txData.transactions) || []);
+      showToast("CSV exported");
+    });
+
+    body.querySelector("#prof-sample-btn").addEventListener("click", async () => {
+      const btn = body.querySelector("#prof-sample-btn");
+      btn.disabled = true;
+      btn.textContent = "Loading sample data…";
+      try {
+        await loadSampleDataIntoSupabase();
+        closeSheet();
+        await AppStore.loadCore();
+        renderCurrentRoute();
+        showToast("Sample data loaded!");
+      } catch (err) {
+        showToast(err.message, true);
+        btn.disabled = false;
+        btn.textContent = "✨ Load Sample Data";
+      }
+    });
+
+    body.querySelector("#prof-signout-btn").addEventListener("click", async () => {
+      await window.supabaseClient.auth.signOut();
+      closeSheet();
+      showAuthScreen();
     });
 
     body.querySelector("#profile-form").addEventListener("submit", async (e) => {
@@ -164,10 +194,10 @@ function openProfileSheet() {
       try {
         const res = await apiFetch("/api/profile", {
           method: "POST",
-          body: JSON.stringify({ name }),
+          body: JSON.stringify({ name, monthly_budget: budgetNum > 0 ? roundMoney(budgetNum) : 0 }),
         });
         AppStore.profile = res;
-        AppStore.monthlyBudget = budgetNum > 0 ? roundMoney(budgetNum) : 0;
+        AppStore.monthlyBudget = Number(res.monthly_budget || 0);
         localStorage.setItem("monthly_budget", String(AppStore.monthlyBudget));
         closeSheet();
         renderCurrentRoute();
@@ -408,7 +438,97 @@ function openAddTransactionSheet(initialType = "expense") {
   });
 }
 
-/* ==================== BOOTSTRAP ==================== */
+/* ==================== SAMPLE DATA LOADER ==================== */
+async function loadSampleDataIntoSupabase() {
+  const assetsRes = await apiFetch("/api/assets");
+  let hdfcId = "cash";
+  let iciciId = "cash";
+  if (!assetsRes.bank_accounts.length) {
+    const hdfc = await apiFetch("/api/assets", {
+      method: "POST",
+      body: JSON.stringify({
+        section: "bank",
+        name: "HDFC Savings",
+        category: "Savings",
+        institution: "HDFC Bank",
+        amount: 85000,
+        is_default: true,
+        notes: "Primary daily account",
+      }),
+    });
+    const icici = await apiFetch("/api/assets", {
+      method: "POST",
+      body: JSON.stringify({
+        section: "bank",
+        name: "ICICI Salary",
+        category: "Salary",
+        institution: "ICICI Bank",
+        amount: 42500,
+        is_default: false,
+        notes: "Salary & shopping",
+      }),
+    });
+    await apiFetch("/api/assets", {
+      method: "POST",
+      body: JSON.stringify({
+        section: "asset",
+        name: "Nifty 50 Index Fund",
+        category: "Mutual Funds",
+        institution: "Zerodha Coin",
+        amount: 145000,
+      }),
+    });
+    hdfcId = hdfc.asset.id;
+    iciciId = icici.asset.id;
+  } else {
+    hdfcId = assetsRes.bank_accounts[0].id;
+    iciciId = (assetsRes.bank_accounts[1] || assetsRes.bank_accounts[0]).id;
+  }
+
+  const mk = getCurrentMonthKey();
+  const today = getLocalTodayIso();
+  const yest = getYesterdayIso();
+  const samples = [
+    { type: "income", date: `${mk}-01`, category: "Salary", description: "Monthly Salary", amount: 85000, account_id: hdfcId },
+    { type: "expense", date: `${mk}-03`, category: "Home", description: "Apartment Rent", amount: 22000, account_id: hdfcId },
+    { type: "expense", date: `${mk}-06`, category: "Bills", description: "Electricity Bill", amount: 1850, account_id: hdfcId },
+    { type: "expense", date: `${mk}-10`, category: "Groceries", description: "BigBasket Groceries", amount: 3420, account_id: hdfcId },
+    { type: "withdrawal", date: `${mk}-12`, category: "Cash", description: "ATM Cash Withdrawal", amount: 5000, account_id: "" },
+    { type: "expense", date: `${mk}-14`, category: "Shopping", description: "Winter Jacket", amount: 4899, account_id: iciciId },
+    { type: "income", date: `${mk}-15`, category: "Freelance", description: "Design Consultation", amount: 18500, account_id: iciciId },
+    { type: "expense", date: yest, category: "Transport", description: "Metro Card Recharge", amount: 500, account_id: hdfcId },
+    { type: "expense", date: today, category: "Food", description: "Third Wave Coffee", amount: 340, account_id: "cash" },
+  ];
+  for (const s of samples) {
+    await apiFetch("/api/transactions", { method: "POST", body: JSON.stringify(s) });
+  }
+}
+
+/* ==================== AUTH & BOOTSTRAP ==================== */
+function showAuthScreen() {
+  document.getElementById("app-shell").hidden = true;
+  document.getElementById("auth-screen").hidden = false;
+}
+
+async function showAppShell() {
+  document.getElementById("auth-screen").hidden = true;
+  document.getElementById("app-shell").hidden = false;
+  try {
+    await AppStore.loadCore();
+    if (AppStore.profile && Number(AppStore.profile.monthly_budget) > 0) {
+      AppStore.monthlyBudget = Number(AppStore.profile.monthly_budget);
+      localStorage.setItem("monthly_budget", String(AppStore.monthlyBudget));
+    }
+    const initialHash = window.location.hash.replace(/^#/, "") || "home";
+    navigateTo(initialHash, false);
+  } catch (err) {
+    const view = document.getElementById("app-view");
+    if (view) {
+      view.innerHTML = `<div class="card empty-state"><p>Failed to load data: ${escapeHtml(err.message)}</p></div>`;
+    }
+  }
+}
+
 async function bootstrapApp() {
   initTheme();
 
@@ -434,15 +554,56 @@ async function bootstrapApp() {
     if (h) navigateTo(h, false);
   });
 
-  try {
-    await AppStore.loadCore();
-    const initialHash = window.location.hash.replace(/^#/, "") || "home";
-    navigateTo(initialHash, false);
-  } catch (err) {
-    const view = document.getElementById("app-view");
-    if (view) {
-      view.innerHTML = `<div class="card empty-state"><p>Failed to load data: ${escapeHtml(err.message)}</p></div>`;
+  // Auth form wiring
+  let isSignUp = false;
+  const authForm = document.getElementById("auth-form");
+  const toggleBtn = document.getElementById("auth-toggle-mode");
+  const submitBtn = document.getElementById("auth-submit-btn");
+  const subEl = document.getElementById("auth-subtitle");
+  const switchText = document.getElementById("auth-switch-text");
+
+  toggleBtn?.addEventListener("click", () => {
+    isSignUp = !isSignUp;
+    submitBtn.textContent = isSignUp ? "Create Account" : "Sign In";
+    subEl.textContent = isSignUp
+      ? "Create your private cloud finance account"
+      : "Sign in to sync your finances across devices";
+    switchText.textContent = isSignUp ? "Already have an account?" : "Don't have an account?";
+    toggleBtn.textContent = isSignUp ? "Sign In" : "Create Account";
+  });
+
+  authForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("auth-email").value.trim();
+    const password = document.getElementById("auth-password").value;
+    submitBtn.disabled = true;
+    try {
+      if (isSignUp) {
+        const { data, error } = await window.supabaseClient.auth.signUp({ email, password });
+        if (error) throw error;
+        if (data?.session) {
+          showToast("Account created!");
+          await showAppShell();
+        } else {
+          showToast("Check your email to confirm your account!");
+        }
+      } else {
+        const { error } = await window.supabaseClient.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        await showAppShell();
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      submitBtn.disabled = false;
     }
+  });
+
+  const { data } = await window.supabaseClient.auth.getSession();
+  if (data?.session) {
+    await showAppShell();
+  } else {
+    showAuthScreen();
   }
 }
 
