@@ -224,6 +224,7 @@ function openConfirmSheet(title, message, confirmLabel, onConfirm) {
 function openProfileSheet() {
   const currentName = (AppStore.profile && AppStore.profile.name) || "";
   const currentBudget = AppStore.monthlyBudget || "";
+  const currentCycle = AppStore.activeCycleMonth || "";
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
 
   openSheet("Profile & Settings", (body) => {
@@ -237,6 +238,16 @@ function openProfileSheet() {
           <label class="field-label" for="prof-budget">Monthly Spending Budget (₹, optional)</label>
           <input class="input tabular" id="prof-budget" inputmode="decimal" value="${currentBudget ? formatIndianInput(String(currentBudget)) : ""}" placeholder="e.g. 25,000" />
         </div>
+        <div>
+          <label class="field-label" for="prof-cycle">Active Budget Cycle (optional)</label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input class="input" type="month" id="prof-cycle" value="${escapeHtml(currentCycle)}" style="flex:1;" />
+            <button type="button" class="btn btn-secondary btn-sm" id="prof-cycle-clear">Calendar</button>
+          </div>
+          <p style="margin:6px 0 0;font-size:0.76rem;color:var(--muted);">
+            New entries from the previous month default here (e.g. Dec 30 salary → Jan 2027). Past months never shift.
+          </p>
+        </div>
         <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--surface-2);border-radius:var(--radius-sm);">
           <span style="font-size:0.92rem;font-weight:600;">Dark Mode</span>
           <button type="button" class="btn btn-secondary btn-sm" id="prof-theme-btn">${isDark ? "On 🌙" : "Off ☀️"}</button>
@@ -248,7 +259,12 @@ function openProfileSheet() {
     `;
 
     const budgetEl = body.querySelector("#prof-budget");
+    const cycleEl = body.querySelector("#prof-cycle");
     attachIndianCommaFormatter(budgetEl);
+
+    body.querySelector("#prof-cycle-clear")?.addEventListener("click", () => {
+      cycleEl.value = "";
+    });
 
     body.querySelector("#prof-theme-btn").addEventListener("click", (e) => {
       const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -276,7 +292,7 @@ function openProfileSheet() {
       AppStore.debtsData = null;
       AppStore.fixedData = null;
       AppStore.wishlistData = null;
-      AppStore.profile = { name: "", monthly_budget: 0, updated_at: "" };
+      AppStore.profile = { name: "", monthly_budget: 0, active_cycle_month: "", updated_at: "" };
       closeSheet();
       showAuthScreen();
     });
@@ -286,6 +302,7 @@ function openProfileSheet() {
       const name = body.querySelector("#prof-name").value.trim();
       const rawBudget = budgetEl.value.trim();
       const budgetNum = rawBudget ? parseIndianNumber(rawBudget) : 0;
+      const activeCycle = cycleEl.value.trim();
       if (rawBudget && (!Number.isFinite(budgetNum) || budgetNum < 0)) {
         showToast("Enter a valid monthly budget", true);
         return;
@@ -294,9 +311,16 @@ function openProfileSheet() {
       try {
         const res = await apiFetch("/api/profile", {
           method: "POST",
-          body: JSON.stringify({ name, monthly_budget: budgetNum > 0 ? roundMoney(budgetNum) : 0 }),
+          body: JSON.stringify({
+            name,
+            monthly_budget: budgetNum > 0 ? roundMoney(budgetNum) : 0,
+            active_cycle_month: activeCycle || null,
+          }),
         });
         AppStore.profile = res;
+        if (activeCycle && isValidMonthKey(activeCycle)) {
+          AppStore.selectedMonth = activeCycle;
+        }
         closeSheet();
         renderCurrentRoute();
         showToast("Settings saved");
@@ -330,6 +354,10 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
     ? ""
     : defaultAccountId || "cash";
   let selectedDate = isEdit ? existing.date || getLocalTodayIso() : getLocalTodayIso();
+  let selectedCycleMonth = isEdit
+    ? getTxCycleMonth(existing)
+    : defaultCycleMonthForDate(selectedDate, AppStore.activeCycleMonth);
+  let cycleManuallyPicked = isEdit && Boolean(existing.cycle_month);
   let descriptionDraft = isEdit ? existing.description || "" : "";
   let amountDraft = isEdit ? formatIndianInput(String(existing.amount || "")) : "";
 
@@ -344,6 +372,13 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
 
       const todayIso = getLocalTodayIso();
       const yestIso = getYesterdayIso();
+      const dateMonth = String(selectedDate || todayIso).slice(0, 7);
+      const nextMonth = isValidMonthKey(dateMonth) ? shiftMonthKey(dateMonth, 1) : "";
+      const showSalaryPrompt =
+        !isEdit &&
+        isSalaryCategory(txType, selectedCategory) &&
+        nextMonth &&
+        selectedCycleMonth !== nextMonth;
 
       body.innerHTML = `
         <form id="add-tx-form" class="form-stack">
@@ -444,6 +479,31 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
             </div>
           </div>
 
+          <div>
+            <span class="field-label">Counts Toward Month</span>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              ${
+                isValidMonthKey(dateMonth)
+                  ? `<button type="button" class="chip ${selectedCycleMonth === dateMonth ? "active" : ""}" data-cycle-pick="${dateMonth}">${escapeHtml(formatShortMonthLabel(dateMonth))}</button>`
+                  : ""
+              }
+              ${
+                nextMonth
+                  ? `<button type="button" class="chip ${selectedCycleMonth === nextMonth ? "active" : ""}" data-cycle-pick="${nextMonth}">${escapeHtml(formatShortMonthLabel(nextMonth))}</button>`
+                  : ""
+              }
+              <input type="month" class="input" id="tx-cycle-input" value="${escapeHtml(selectedCycleMonth)}" style="flex:1;min-width:130px;min-height:38px;padding:6px 10px;" />
+            </div>
+            ${
+              showSalaryPrompt
+                ? `<button type="button" id="salary-next-cycle-btn" class="insight-banner" style="width:100%;margin-top:8px;border:1px solid var(--border);cursor:pointer;text-align:left;">
+                    <span>💰</span>
+                    <span>New paycheck? Tap to start <strong>${escapeHtml(formatMonthLabel(nextMonth))}</strong> cycle</span>
+                  </button>`
+                : ""
+            }
+          </div>
+
           <button type="submit" class="btn btn-primary btn-block" id="tx-submit-btn">
             ${isEdit ? "Save Changes" : `Add ${txType === "income" ? "Income" : txType === "withdrawal" ? "Cash Withdrawal" : "Expense"}`}
           </button>
@@ -484,6 +544,10 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
         btn.addEventListener("click", () => {
           selectedCategory = btn.getAttribute("data-cat-pick");
           body.querySelector("#tx-cat-custom").value = selectedCategory;
+          if (!isEdit && isSalaryCategory(txType, selectedCategory)) {
+            renderSheetContent();
+            return;
+          }
           body.querySelectorAll("[data-cat-pick]").forEach((b) =>
             b.classList.toggle("active", b.getAttribute("data-cat-pick") === selectedCategory)
           );
@@ -504,17 +568,42 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
       });
 
       const dateInput = body.querySelector("#tx-date-input");
+      const cycleInput = body.querySelector("#tx-cycle-input");
       body.querySelectorAll("[data-date-pick]").forEach((btn) => {
         btn.addEventListener("click", () => {
           selectedDate = btn.getAttribute("data-date-pick");
-          dateInput.value = selectedDate;
-          body.querySelectorAll("[data-date-pick]").forEach((b) =>
-            b.classList.toggle("active", b.getAttribute("data-date-pick") === selectedDate)
-          );
+          if (!cycleManuallyPicked) {
+            selectedCycleMonth = defaultCycleMonthForDate(selectedDate, AppStore.activeCycleMonth);
+          }
+          renderSheetContent();
         });
       });
       dateInput?.addEventListener("change", (e) => {
         selectedDate = e.target.value;
+        if (!cycleManuallyPicked) {
+          selectedCycleMonth = defaultCycleMonthForDate(selectedDate, AppStore.activeCycleMonth);
+        }
+        renderSheetContent();
+      });
+
+      body.querySelectorAll("[data-cycle-pick]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedCycleMonth = btn.getAttribute("data-cycle-pick");
+          cycleManuallyPicked = true;
+          renderSheetContent();
+        });
+      });
+      cycleInput?.addEventListener("change", (e) => {
+        if (isValidMonthKey(e.target.value)) {
+          selectedCycleMonth = e.target.value;
+          cycleManuallyPicked = true;
+          renderSheetContent();
+        }
+      });
+      body.querySelector("#salary-next-cycle-btn")?.addEventListener("click", () => {
+        selectedCycleMonth = nextMonth;
+        cycleManuallyPicked = true;
+        renderSheetContent();
       });
 
       body.querySelector("#add-tx-form").addEventListener("submit", async (e) => {
@@ -532,6 +621,14 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
           return;
         }
         const entryDate = dateInput.value || getLocalTodayIso();
+        const cycleOverride = normalizeCycleMonthOverride(entryDate, selectedCycleMonth);
+        const effectiveMonth = cycleOverride || entryDate.slice(0, 7);
+        const shouldAdvanceCycle =
+          !isEdit &&
+          isSalaryCategory(txType, category) &&
+          isValidMonthKey(effectiveMonth) &&
+          (!AppStore.activeCycleMonth || effectiveMonth > AppStore.activeCycleMonth) &&
+          effectiveMonth > entryDate.slice(0, 7);
 
         const submitBtn = body.querySelector("#tx-submit-btn");
         submitBtn.disabled = true;
@@ -548,20 +645,33 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
               description,
               date: entryDate,
               account_id: txType === "withdrawal" ? "" : selectedAccount,
+              cycle_month: cycleOverride,
             }),
           });
           AppStore.txData = res;
+          if (shouldAdvanceCycle) {
+            try {
+              AppStore.profile = await apiFetch("/api/profile", {
+                method: "POST",
+                body: JSON.stringify({ active_cycle_month: effectiveMonth }),
+              });
+              AppStore.selectedMonth = effectiveMonth;
+            } catch {
+              // Keep transaction save successful even if cycle default update fails
+            }
+          }
           closeSheet();
           renderCurrentRoute();
-          const entryMonth = entryDate.slice(0, 7);
-          if (AppStore.selectedMonth !== "all" && entryMonth && entryMonth !== AppStore.selectedMonth) {
+          if (shouldAdvanceCycle) {
+            showToast(`Salary added · Started ${formatMonthLabel(effectiveMonth)} cycle`);
+          } else if (AppStore.selectedMonth !== "all" && effectiveMonth && effectiveMonth !== AppStore.selectedMonth) {
             showToast(
-              isEdit ? `Saved in ${formatMonthLabel(entryMonth)}` : `Added to ${formatMonthLabel(entryMonth)}`,
+              isEdit ? `Saved in ${formatMonthLabel(effectiveMonth)}` : `Added to ${formatMonthLabel(effectiveMonth)}`,
               false,
               {
                 label: "View",
                 onClick: () => {
-                  AppStore.selectedMonth = entryMonth;
+                  AppStore.selectedMonth = effectiveMonth;
                   renderCurrentRoute();
                 },
               }
@@ -677,6 +787,15 @@ async function showAppShell(sessionUser = null) {
         ...AppStore.profile,
         name: googleName,
       };
+    }
+
+    // Start on active paycheck cycle if it's ahead of the calendar month (e.g. Dec 30 -> Jan 2027)
+    if (
+      AppStore.activeCycleMonth &&
+      AppStore.selectedMonth === getCurrentMonthKey() &&
+      AppStore.activeCycleMonth > AppStore.selectedMonth
+    ) {
+      AppStore.selectedMonth = AppStore.activeCycleMonth;
     }
 
     const startRoute = initialHash || (initialSpace === "joint" ? "joint" : "home");

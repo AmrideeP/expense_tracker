@@ -50,13 +50,19 @@ function renderTransactionRow(tx, showActions = false) {
   const subParts = [escapeHtml(tx.category)];
   if (acctName) subParts.push(escapeHtml(acctName));
   subParts.push(escapeHtml(formatFriendlyDate(tx.date)));
+  const dateMonth = String(tx.date || "").slice(0, 7);
+  const cycleMonth = getTxCycleMonth(tx);
+  const cycleBadge =
+    cycleMonth && cycleMonth !== dateMonth
+      ? ` <span class="joint-author-badge">${escapeHtml(formatShortMonthLabel(cycleMonth))} cycle</span>`
+      : "";
 
   return `
     <div class="tx-item" data-tx-id="${escapeHtml(tx.id)}">
       <div class="tx-item-icon" style="background:${meta.bg};color:${meta.color};">${meta.emoji}</div>
       <div class="tx-item-body">
         <div class="tx-item-title">${escapeHtml(tx.description)}</div>
-        <div class="tx-item-sub">${subParts.join(" · ")}</div>
+        <div class="tx-item-sub">${subParts.join(" · ")}${cycleBadge}</div>
       </div>
       <div class="tx-item-right">
         <div class="tx-amount tabular ${escapeHtml(tx.type)}">${sign}${formatCurrency(tx.amount)}</div>
@@ -90,7 +96,7 @@ function renderHomeView(container) {
   const filtered =
     monthKey === "all"
       ? allTx
-      : allTx.filter((t) => String(t.date || "").startsWith(monthKey));
+      : allTx.filter((t) => getTxCycleMonth(t) === monthKey);
 
   const sorted = [...filtered].sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const income = roundMoney(sorted.filter((t) => t.type === "income").reduce((s, t) => s + Number(t.amount), 0));

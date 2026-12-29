@@ -122,3 +122,46 @@ describe("loan EMI and tenure math", () => {
     assert.equal(h.computeMonthsLeft(100000, 12, 900), 999);
   });
 });
+
+describe("budget cycle_month helpers", () => {
+  it("validates YYYY-MM month keys", () => {
+    assert.equal(h.isValidMonthKey("2027-01"), true);
+    assert.equal(h.isValidMonthKey("2026-12"), true);
+    assert.equal(h.isValidMonthKey("2026-13"), false);
+    assert.equal(h.isValidMonthKey("2026-00"), false);
+    assert.equal(h.isValidMonthKey(""), false);
+  });
+
+  it("falls back to calendar month when cycle_month is absent or invalid", () => {
+    assert.equal(h.getTxCycleMonth({ date: "2026-12-30", cycle_month: "2027-01" }), "2027-01");
+    assert.equal(h.getTxCycleMonth({ date: "2026-12-30", cycle_month: null }), "2026-12");
+    assert.equal(h.getTxCycleMonth({ date: "2026-12-30", cycle_month: "bad" }), "2026-12");
+  });
+
+  it("stores cycle_month override only when it differs from date month", () => {
+    assert.equal(h.normalizeCycleMonthOverride("2026-12-30", "2027-01"), "2027-01");
+    assert.equal(h.normalizeCycleMonthOverride("2026-12-30", "2026-12"), null);
+    assert.equal(h.normalizeCycleMonthOverride("2026-12-30", ""), null);
+    assert.equal(h.normalizeCycleMonthOverride("2026-12-30", "bad"), null);
+  });
+
+  it("defaults only immediately preceding month entries to active cycle", () => {
+    // Dec 30-31 -> Jan 2027 when active cycle is Jan 2027
+    assert.equal(h.defaultCycleMonthForDate("2026-12-30", "2027-01"), "2027-01");
+    assert.equal(h.defaultCycleMonthForDate("2026-12-31", "2027-01"), "2027-01");
+    assert.equal(h.defaultCycleMonthForDate("2027-01-15", "2027-01"), "2027-01");
+    // Older backfills stay in their original calendar month
+    assert.equal(h.defaultCycleMonthForDate("2026-11-15", "2027-01"), "2026-11");
+    // Future months stay in their own month
+    assert.equal(h.defaultCycleMonthForDate("2027-02-05", "2027-01"), "2027-02");
+    // No active cycle -> plain calendar month
+    assert.equal(h.defaultCycleMonthForDate("2026-12-30", ""), "2026-12");
+  });
+
+  it("detects Salary income entries", () => {
+    assert.equal(h.isSalaryCategory("income", "Salary"), true);
+    assert.equal(h.isSalaryCategory("income", " salary "), true);
+    assert.equal(h.isSalaryCategory("expense", "Salary"), false);
+    assert.equal(h.isSalaryCategory("income", "Freelance"), false);
+  });
+});

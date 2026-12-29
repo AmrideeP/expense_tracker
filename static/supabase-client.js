@@ -533,16 +533,20 @@ window.SupabaseApi = {
       const uid = await getCurrentUserId();
       const { data, error } = await sb.from("profiles").select("*").eq("id", uid).maybeSingle();
       if (error) throw new Error(error.message);
-      return data || { name: "", monthly_budget: 0, updated_at: "" };
+      return data || { name: "", monthly_budget: 0, active_cycle_month: "", updated_at: "" };
     }
     if (path === "/api/profile" && method === "POST") {
       const uid = await getCurrentUserId();
       const payload = {
         id: uid,
-        name: String(body.name || "").trim(),
-        monthly_budget: Math.max(0, Number(body.monthly_budget || 0)),
         updated_at: new Date().toISOString(),
       };
+      if (body.name !== undefined) payload.name = String(body.name || "").trim();
+      if (body.monthly_budget !== undefined) payload.monthly_budget = Math.max(0, Number(body.monthly_budget || 0));
+      if (body.active_cycle_month !== undefined) {
+        const cm = String(body.active_cycle_month || "").trim();
+        payload.active_cycle_month = /^\d{4}-(0[1-9]|1[0-2])$/.test(cm) ? cm : null;
+      }
       const { data, error } = await sb.from("profiles").upsert(payload).select().single();
       if (error) throw new Error(error.message);
       return data;
@@ -553,6 +557,10 @@ window.SupabaseApi = {
       return getTransactionsSummary();
     }
     if (path === "/api/transactions" && method === "POST") {
+      const dateMonth = String(body.date || "").slice(0, 7);
+      const rawCycle = String(body.cycle_month || "").trim();
+      const cycleMonth =
+        /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
       const inserted = await callRpcOrFallback(
         "create_transaction",
         {
@@ -562,6 +570,7 @@ window.SupabaseApi = {
           p_description: body.description,
           p_amount: Number(body.amount),
           p_account_id: body.type === "withdrawal" ? "" : String(body.account_id || ""),
+          p_cycle_month: cycleMonth,
         },
         async () => {
           const uid = await getCurrentUserId();
@@ -576,6 +585,7 @@ window.SupabaseApi = {
               description: body.description,
               amount: sbRound(body.amount),
               account_id: accountId,
+              cycle_month: cycleMonth,
             })
             .select()
             .single();
@@ -588,6 +598,10 @@ window.SupabaseApi = {
     }
     if (path.startsWith("/api/transactions/update/") && method === "POST") {
       const txId = decodeURIComponent(path.replace("/api/transactions/update/", ""));
+      const dateMonth = String(body.date || "").slice(0, 7);
+      const rawCycle = String(body.cycle_month || "").trim();
+      const cycleMonth =
+        /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
       const updated = await callRpcOrFallback(
         "update_transaction",
         {
@@ -598,6 +612,7 @@ window.SupabaseApi = {
           p_description: body.description,
           p_amount: Number(body.amount),
           p_account_id: body.type === "withdrawal" ? "" : String(body.account_id || ""),
+          p_cycle_month: cycleMonth,
         },
         async () => {
           await assertTxNotLinked(txId);
@@ -619,6 +634,7 @@ window.SupabaseApi = {
               description: body.description,
               amount: sbRound(body.amount),
               account_id: accountId,
+              cycle_month: cycleMonth,
             })
             .eq("id", txId)
             .select()
@@ -681,11 +697,9 @@ window.SupabaseApi = {
         "delete_month_transactions",
         { p_month: mk },
         async () => {
-          const start = `${mk}-01`;
-          const next = sbNextMonthStartIso(mk);
           const [{ data: candidates, error: cErr }, { data: dpRows, error: dpErr }, { data: fcRows, error: fcErr }] =
             await Promise.all([
-              sb.from("transactions").select("*").is("deleted_at", null).gte("date", start).lt("date", next),
+              sb.from("transactions").select("*").is("deleted_at", null),
               sb.from("debt_payments").select("expense_tx_id").not("expense_tx_id", "is", null),
               sb.from("fixed_completions").select("expense_tx_id").not("expense_tx_id", "is", null),
             ]);
@@ -697,7 +711,14 @@ window.SupabaseApi = {
             ...(dpRows || []).map((r) => r.expense_tx_id),
             ...(fcRows || []).map((r) => r.expense_tx_id),
           ]);
-          const deletable = (candidates || []).filter((r) => !protectedIds.has(r.id));
+          const deletable = (candidates || []).filter((r) => {
+            if (protectedIds.has(r.id)) return false;
+            const effectiveMonth =
+              r.cycle_month && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(r.cycle_month))
+                ? String(r.cycle_month)
+                : String(r.date || "").slice(0, 7);
+            return effectiveMonth === mk;
+          });
           if (!deletable.length) return 0;
 
           const { data: rows, error } = await sb
@@ -1340,7 +1361,7 @@ function exportTransactionsCsv(transactions, bankAccounts = null) {
       (b) => [String(b.id), b.name]
     )
   );
-  const headers = ["id", "date", "type", "category", "description", "amount", "account"];
+  const headers = ["id", "date", "cycle_month", "type", "category", "description", "amount", "account"];
   const rows = [
     headers.join(","),
     ...list.map((t) => {
@@ -1349,7 +1370,16 @@ function exportTransactionsCsv(transactions, bankAccounts = null) {
         : t.account_id === "cash"
         ? "Cash"
         : acctMap.get(String(t.account_id)) || t.account_id;
-      const values = [t.id, t.date, t.type, t.category, t.description, t.amount, acctName];
+      const values = [
+        t.id,
+        t.date,
+        t.cycle_month || String(t.date || "").slice(0, 7),
+        t.type,
+        t.category,
+        t.description,
+        t.amount,
+        acctName,
+      ];
       return values.map(sbEscapeCsv).join(",");
     }),
   ];
