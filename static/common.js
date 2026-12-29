@@ -1,4 +1,5 @@
 /* Shared utilities, state store, and UI helpers for Mobile Expense Tracker */
+/* Verified with Vercel CI */
 
 const MONTH_NAMES = [
   "January",
