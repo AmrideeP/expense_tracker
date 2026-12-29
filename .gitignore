@@ -5,3 +5,8 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# Node / Turborepo / Vercel
+node_modules/
+.turbo/
+.vercel/

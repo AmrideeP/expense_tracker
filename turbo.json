@@ -1,0 +1,13 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "tasks": {
+    "check": {
+      "inputs": ["static/*.js", "static/views/*.js", "vercel.json"],
+      "tags": ["ci"]
+    },
+    "test": {
+      "inputs": ["static/index.html", "static/**/*.js", "static/**/*.css"],
+      "tags": ["ci"]
+    }
+  }
+}
