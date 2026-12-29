@@ -1,9 +1,9 @@
 /* Supabase Client & Data Layer (replaces local CSV backend for Vercel + Supabase) */
 
 const SUPABASE_URL = "https://xywjrdiojxbngswphimi.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_ISvwR_EQK_1Y_mrKtSpBzQ_cLdAnPr7";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh5d2pyZGlvanhibmdzd3BoaW1pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg1NDE0MjksImV4cCI6MjExNDExNzQyOX0.Bt7jFRKfsD3ridh8FYqhtQYCAWagzX4k7KFPIFThGdY";
 
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 window.supabaseClient = sb;
 
 let lastDeletedTxId = null;
