@@ -7,6 +7,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 window.supabaseClient = sb;
 
 let lastDeletedTxId = null;
+let lastDeletedJointTxId = null;
 
 function sbRound(v) {
   return Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
@@ -169,6 +170,103 @@ async function getWishlistSummary() {
   const { data: items, error } = await sb.from("wishlist_items").select("*").order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
   return { items: items || [] };
+}
+
+async function getJointMembership() {
+  const uid = await getCurrentUserId();
+  const { data: member, error: mErr } = await sb
+    .from("household_members")
+    .select("household_id, display_name")
+    .eq("user_id", uid)
+    .limit(1)
+    .maybeSingle();
+  if (mErr) throw new Error(mErr.message);
+  if (!member) return null;
+
+  const { data: household, error: hErr } = await sb
+    .from("households")
+    .select("*")
+    .eq("id", member.household_id)
+    .maybeSingle();
+  if (hErr) throw new Error(hErr.message);
+  if (!household) return null;
+
+  return {
+    household,
+    display_name: member.display_name || "",
+    user_id: uid,
+  };
+}
+
+async function getJointSummary(monthKey) {
+  const membership = await getJointMembership();
+  if (!membership) {
+    return {
+      linked: false,
+      household: null,
+      display_name: "",
+      month: monthKey || new Date().toISOString().slice(0, 7),
+      transactions: [],
+      all_transactions: [],
+      deleted: [],
+      opening_rollover: 0,
+      month_income: 0,
+      month_expenses: 0,
+      closing_balance: 0,
+      total_income: 0,
+      total_expenses: 0,
+      total_balance: 0,
+    };
+  }
+
+  const mk = monthKey || new Date().toISOString().slice(0, 7);
+  const { data: rows, error } = await sb
+    .from("joint_transactions")
+    .select("*")
+    .eq("household_id", membership.household.id)
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(error.message);
+
+  const all = rows || [];
+  const active = all.filter((r) => !r.deleted_at);
+  const deleted = all.filter((r) => Boolean(r.deleted_at));
+
+  const total_income = sbRound(active.filter((r) => r.type === "income").reduce((s, r) => s + Number(r.amount), 0));
+  const total_expenses = sbRound(active.filter((r) => r.type === "expense").reduce((s, r) => s + Number(r.amount), 0));
+  const total_balance = sbRound(total_income - total_expenses);
+
+  let opening_rollover = 0;
+  let periodTx = active;
+  if (mk !== "all") {
+    const startOfMonth = `${mk}-01`;
+    const prior = active.filter((r) => String(r.date) < startOfMonth);
+    opening_rollover = sbRound(
+      prior.reduce((s, r) => s + (r.type === "income" ? Number(r.amount) : -Number(r.amount)), 0)
+    );
+    periodTx = active.filter((r) => String(r.date).startsWith(mk));
+  }
+
+  const month_income = sbRound(periodTx.filter((r) => r.type === "income").reduce((s, r) => s + Number(r.amount), 0));
+  const month_expenses = sbRound(periodTx.filter((r) => r.type === "expense").reduce((s, r) => s + Number(r.amount), 0));
+  const closing_balance = sbRound(opening_rollover + month_income - month_expenses);
+
+  return {
+    linked: true,
+    household: membership.household,
+    display_name: membership.display_name,
+    month: mk,
+    transactions: periodTx,
+    all_transactions: active,
+    deleted,
+    opening_rollover,
+    month_income,
+    month_expenses,
+    closing_balance,
+    total_income,
+    total_expenses,
+    total_balance,
+  };
 }
 
 window.SupabaseApi = {
@@ -531,9 +629,123 @@ window.SupabaseApi = {
       return getWishlistSummary();
     }
 
+    // Joint Account (Single Shared Account with Monthly Rollover)
+    if (path === "/api/joint" && method === "GET") {
+      return getJointSummary(parsed.searchParams.get("month"));
+    }
+    if (path === "/api/joint" && method === "POST") {
+      const membership = await getJointMembership();
+      if (!membership) throw new Error("No joint account linked to this user.");
+      const txType = String(body.type || "").toLowerCase();
+      if (txType !== "income" && txType !== "expense") {
+        throw new Error("Joint account entries must be 'income' or 'expense'.");
+      }
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error("Amount must be greater than zero.");
+      }
+      const description = String(body.description || "").trim();
+      if (!description) throw new Error("Description is required.");
+      const addedBy = String(body.added_by_name || membership.display_name || "").trim();
+
+      const { data: inserted, error } = await sb
+        .from("joint_transactions")
+        .insert({
+          household_id: membership.household.id,
+          user_id: membership.user_id,
+          added_by_name: addedBy,
+          date: body.date,
+          type: txType,
+          category: String(body.category || "Other").trim() || "Other",
+          description,
+          amount: sbRound(amount),
+        })
+        .select()
+        .single();
+      if (error) throw new Error(error.message);
+      return { transaction: inserted, ...(await getJointSummary(body.month || String(body.date || "").slice(0, 7))) };
+    }
+    if (path === "/api/joint/budget" && method === "POST") {
+      const membership = await getJointMembership();
+      if (!membership) throw new Error("No joint account linked to this user.");
+      const updates = {};
+      if (body.name !== undefined && String(body.name).trim()) {
+        updates.name = String(body.name).trim();
+      }
+      if (body.monthly_budget !== undefined) {
+        const b = Number(body.monthly_budget);
+        if (!Number.isFinite(b) || b < 0) throw new Error("Invalid monthly budget.");
+        updates.monthly_budget = sbRound(b);
+      }
+      const { error } = await sb
+        .from("households")
+        .update(updates)
+        .eq("id", membership.household.id);
+      if (error) throw new Error(error.message);
+      return getJointSummary(body.month);
+    }
+    if (path === "/api/joint/undo" && method === "POST") {
+      if (!lastDeletedJointTxId) throw new Error("No deleted joint entries to undo.");
+      return this.request(`/api/joint/restore/${encodeURIComponent(lastDeletedJointTxId)}`, {
+        method: "POST",
+        body: JSON.stringify({ month: body.month }),
+      });
+    }
+    if (path.startsWith("/api/joint/restore/") && method === "POST") {
+      const id = decodeURIComponent(path.replace("/api/joint/restore/", ""));
+      const { data: tx, error } = await sb
+        .from("joint_transactions")
+        .update({ deleted_at: null })
+        .eq("id", id)
+        .select()
+        .single();
+      if (error) throw new Error(error.message);
+      if (lastDeletedJointTxId === id) lastDeletedJointTxId = null;
+      return { restored: tx, ...(await getJointSummary(body.month)) };
+    }
+    if (path === "/api/joint/deleted" && method === "DELETE") {
+      const membership = await getJointMembership();
+      if (!membership) throw new Error("No joint account linked to this user.");
+      const { error } = await sb
+        .from("joint_transactions")
+        .delete()
+        .eq("household_id", membership.household.id)
+        .not("deleted_at", "is", null);
+      if (error) throw new Error(error.message);
+      return getJointSummary(parsed.searchParams.get("month"));
+    }
+    if (path.startsWith("/api/joint/") && method === "DELETE") {
+      const id = decodeURIComponent(path.replace("/api/joint/", ""));
+      const { data: tx, error } = await sb
+        .from("joint_transactions")
+        .update({ deleted_at: new Date().toISOString() })
+        .eq("id", id)
+        .select()
+        .single();
+      if (error) throw new Error(error.message);
+      lastDeletedJointTxId = id;
+      return { deleted_entry: tx, ...(await getJointSummary(parsed.searchParams.get("month"))) };
+    }
+
     throw new Error(`Unsupported route: ${method} ${path}`);
   },
 };
+
+function exportJointCsv(transactions) {
+  const headers = ["id", "date", "type", "category", "description", "amount", "added_by_name"];
+  const escapeCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [
+    headers.join(","),
+    ...(transactions || []).map((t) => headers.map((h) => escapeCsv(t[h])).join(",")),
+  ];
+  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `joint_account_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 function exportTransactionsCsv(transactions) {
   const headers = ["id", "date", "type", "category", "description", "amount", "account_id"];

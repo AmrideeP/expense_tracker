@@ -324,25 +324,33 @@ function closeSheet() {
 
 /* Central App Store */
 const AppStore = {
+  activeSpace: localStorage.getItem("active_space") === "joint" ? "joint" : "personal",
   route: "home",
   selectedMonth: getCurrentMonthKey(),
   walletTab: "assets",
   txData: null,
+  jointData: null,
   assetsData: null,
   debtsData: null,
   fixedData: null,
   wishlistData: null,
   profile: { name: "", updated_at: "" },
-  monthlyBudget: Number(localStorage.getItem("monthly_budget") || 0),
+  monthlyBudget: 0,
 
   async loadCore() {
     const [txData, profile] = await Promise.all([
       apiFetch("/api/transactions"),
-      apiFetch("/api/profile").catch(() => ({ name: "" })),
+      apiFetch("/api/profile").catch(() => ({ name: "", monthly_budget: 0 })),
     ]);
     this.txData = txData;
-    this.profile = profile || { name: "" };
+    this.profile = profile || { name: "", monthly_budget: 0 };
     return txData;
+  },
+
+  async loadJoint(monthKey = this.selectedMonth) {
+    const mk = monthKey || getCurrentMonthKey();
+    this.jointData = await apiFetch(`/api/joint?month=${encodeURIComponent(mk)}`);
+    return this.jointData;
   },
 
   async refreshTransactions() {

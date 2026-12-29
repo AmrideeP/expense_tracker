@@ -72,6 +72,13 @@
         </div>
       </header>
 
+      <div class="space-switcher-wrap">
+        <div class="segmented space-switcher" role="tablist" aria-label="Switch account space">
+          <button type="button" class="segmented-btn active" data-space="personal">👤 Personal</button>
+          <button type="button" class="segmented-btn" data-space="joint">🏠 Joint Account</button>
+        </div>
+      </div>
+
       <main id="app-view" class="app-view" aria-live="polite">
         <div class="loading-state">
           <div class="spinner"></div>
@@ -153,6 +160,7 @@
     <script src="/views/activity.js"></script>
     <script src="/views/stats.js"></script>
     <script src="/views/wallet.js"></script>
+    <script src="/views/joint.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

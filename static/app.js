@@ -21,6 +21,28 @@ function initTheme() {
   }
 }
 
+function syncSpaceUi() {
+  const isJoint = AppStore.activeSpace === "joint";
+  document.body.classList.toggle("space-joint", isJoint);
+  document.querySelectorAll("[data-space]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-space") === AppStore.activeSpace);
+  });
+}
+
+function setSpace(space) {
+  const next = space === "joint" ? "joint" : "personal";
+  AppStore.activeSpace = next;
+  localStorage.setItem("active_space", next);
+  syncSpaceUi();
+  if (next === "joint" && (AppStore.route === "activity" || AppStore.route === "wallet")) {
+    AppStore.route = "home";
+    document.querySelectorAll(".nav-item[data-route]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-route") === "home");
+    });
+  }
+  renderCurrentRoute();
+}
+
 function updateHeader() {
   const titleEl = document.getElementById("header-title");
   const subEl = document.getElementById("header-subtitle");
@@ -29,6 +51,15 @@ function updateHeader() {
 
   if (avatarEl) {
     avatarEl.textContent = name ? name.charAt(0).toUpperCase() : "U";
+  }
+
+  if (AppStore.activeSpace === "joint") {
+    const jName =
+      (AppStore.jointData && AppStore.jointData.household && AppStore.jointData.household.name) ||
+      "Joint Account";
+    subEl.textContent = AppStore.route === "stats" ? "Shared Insights" : "Shared Household Savings";
+    titleEl.textContent = AppStore.route === "stats" ? "Joint Statistics" : jName;
+    return;
   }
 
   const route = AppStore.route;
@@ -55,17 +86,35 @@ function updateHeader() {
 
 function navigateTo(route, updateHash = true) {
   let target = route || "home";
-  if (["assets", "debt", "fixed", "wishlist"].includes(target)) {
+  if (target === "joint") {
+    AppStore.activeSpace = "joint";
+    localStorage.setItem("active_space", "joint");
+    syncSpaceUi();
+    target = "home";
+  } else if (["assets", "debt", "fixed", "wishlist"].includes(target)) {
+    AppStore.activeSpace = "personal";
+    localStorage.setItem("active_space", "personal");
+    syncSpaceUi();
     AppStore.walletTab = target;
     target = "wallet";
   }
   if (!["home", "activity", "stats", "wallet"].includes(target)) {
     target = "home";
   }
+  if (AppStore.activeSpace === "joint" && (target === "activity" || target === "wallet")) {
+    target = "home";
+  }
   AppStore.route = target;
 
   if (updateHash) {
-    const desiredHash = target === "wallet" ? `#${AppStore.walletTab}` : `#${target}`;
+    const desiredHash =
+      AppStore.activeSpace === "joint"
+        ? target === "stats"
+          ? "#joint-stats"
+          : "#joint"
+        : target === "wallet"
+        ? `#${AppStore.walletTab}`
+        : `#${target}`;
     if (window.location.hash !== desiredHash) {
       history.replaceState(null, "", desiredHash);
     }
@@ -79,9 +128,16 @@ function navigateTo(route, updateHash = true) {
 }
 
 function renderCurrentRoute() {
+  syncSpaceUi();
   updateHeader();
   const container = document.getElementById("app-view");
   if (!container) return;
+
+  if (AppStore.activeSpace === "joint") {
+    if (AppStore.route === "stats") renderJointStatsView(container);
+    else renderJointHomeView(container);
+    return;
+  }
 
   if (AppStore.route === "home") renderHomeView(container);
   else if (AppStore.route === "activity") renderActivityView(container);
@@ -178,6 +234,7 @@ function openProfileSheet() {
     body.querySelector("#prof-signout-btn").addEventListener("click", async () => {
       await window.supabaseClient.auth.signOut();
       AppStore.monthlyBudget = 0;
+      AppStore.jointData = null;
       AppStore.profile = { name: "", monthly_budget: 0, updated_at: "" };
       localStorage.removeItem("monthly_budget");
       closeSheet();
@@ -548,7 +605,14 @@ async function bootstrapApp() {
   });
 
   document.getElementById("profile-btn")?.addEventListener("click", openProfileSheet);
-  document.getElementById("fab-add-btn")?.addEventListener("click", () => openAddTransactionSheet("expense"));
+  document.getElementById("fab-add-btn")?.addEventListener("click", () => {
+    if (AppStore.activeSpace === "joint") openAddJointTransactionSheet("expense");
+    else openAddTransactionSheet("expense");
+  });
+
+  document.querySelectorAll("[data-space]").forEach((btn) => {
+    btn.addEventListener("click", () => setSpace(btn.getAttribute("data-space")));
+  });
 
   document.getElementById("sheet-close-btn")?.addEventListener("click", closeSheet);
   document.getElementById("sheet-backdrop")?.addEventListener("click", (e) => {
@@ -561,7 +625,11 @@ async function bootstrapApp() {
 
   window.addEventListener("hashchange", () => {
     const h = window.location.hash.replace(/^#/, "");
-    if (h && !["access_token", "error"].some((k) => h.startsWith(k))) {
+    if (!h || ["access_token", "error"].some((k) => h.startsWith(k))) return;
+    if (h === "joint-stats") {
+      AppStore.activeSpace = "joint";
+      navigateTo("stats", false);
+    } else {
       navigateTo(h, false);
     }
   });
