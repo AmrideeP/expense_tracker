@@ -144,10 +144,53 @@ function renderCurrentRoute() {
     return;
   }
 
-  if (AppStore.route === "home") renderHomeView(container);
-  else if (AppStore.route === "activity") renderActivityView(container);
-  else if (AppStore.route === "stats") renderStatsView(container);
-  else if (AppStore.route === "wallet") renderWalletView(container);
+  if (AppStore.route === "home") {
+    if (!AppStore.txData) {
+      loadPersonalAndRender(container);
+      return;
+    }
+    renderHomeView(container);
+  } else if (AppStore.route === "activity") {
+    if (!AppStore.txData) {
+      loadPersonalAndRender(container);
+      return;
+    }
+    renderActivityView(container);
+  } else if (AppStore.route === "stats") {
+    if (!AppStore.txData) {
+      loadPersonalAndRender(container);
+      return;
+    }
+    renderStatsView(container);
+  } else if (AppStore.route === "wallet") {
+    renderWalletView(container);
+  }
+}
+
+let personalLoadPromise = null;
+async function loadPersonalAndRender(container) {
+  container.innerHTML = `<div class="loading-state"><div class="spinner"></div><p>Loading your finances…</p></div>`;
+  try {
+    if (!personalLoadPromise) {
+      personalLoadPromise = AppStore.ensurePersonalLoaded().finally(() => {
+        personalLoadPromise = null;
+      });
+    }
+    await personalLoadPromise;
+    if (AppStore.activeSpace === "personal") {
+      renderCurrentRoute();
+    }
+  } catch (err) {
+    container.innerHTML = `
+      <div class="card empty-state">
+        <p style="margin-bottom:12px;">Failed to load data: ${escapeHtml(err.message)}</p>
+        <button type="button" class="btn btn-primary btn-sm" id="personal-retry-btn">Try Again</button>
+      </div>
+    `;
+    container.querySelector("#personal-retry-btn")?.addEventListener("click", () => {
+      loadPersonalAndRender(container);
+    });
+  }
 }
 
 /* ==================== CONFIRMATION SHEET ==================== */
@@ -225,8 +268,14 @@ function openProfileSheet() {
     });
 
     body.querySelector("#prof-signout-btn").addEventListener("click", async () => {
-      await window.supabaseClient.auth.signOut();
+      await window.supabaseClient.auth.signOut().catch(() => {});
+      window.SupabaseAuthCache?.clear();
+      AppStore.txData = null;
       AppStore.jointData = null;
+      AppStore.assetsData = null;
+      AppStore.debtsData = null;
+      AppStore.fixedData = null;
+      AppStore.wishlistData = null;
       AppStore.profile = { name: "", monthly_budget: 0, updated_at: "" };
       closeSheet();
       showAuthScreen();
@@ -532,18 +581,96 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
 }
 
 /* ==================== AUTH & BOOTSTRAP ==================== */
+const BOOT_TIMEOUT_MS = 12000;
+
+function withTimeout(promise, ms, label = "Request") {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out. Please check your connection and try again.`));
+    }, ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function showBootScreen(message = "Loading your finances…") {
+  const boot = document.getElementById("boot-screen");
+  const spinner = document.getElementById("boot-spinner");
+  const msg = document.getElementById("boot-message");
+  const actions = document.getElementById("boot-actions");
+  if (boot) boot.hidden = false;
+  if (spinner) spinner.style.display = "";
+  if (msg) msg.textContent = message;
+  if (actions) actions.style.display = "none";
+  document.getElementById("app-shell").hidden = true;
+  document.getElementById("auth-screen").hidden = true;
+}
+
+function showBootError(message, showSignOut = false) {
+  const boot = document.getElementById("boot-screen");
+  const spinner = document.getElementById("boot-spinner");
+  const msg = document.getElementById("boot-message");
+  const actions = document.getElementById("boot-actions");
+  const signOutBtn = document.getElementById("boot-signout-btn");
+  if (boot) boot.hidden = false;
+  if (spinner) spinner.style.display = "none";
+  if (msg) msg.textContent = message || "Something went wrong while loading the app.";
+  if (actions) actions.style.display = "flex";
+  if (signOutBtn) signOutBtn.hidden = !showSignOut;
+  document.getElementById("app-shell").hidden = true;
+  document.getElementById("auth-screen").hidden = true;
+}
+
 function showAuthScreen() {
+  const boot = document.getElementById("boot-screen");
+  if (boot) boot.hidden = true;
   document.getElementById("app-shell").hidden = true;
   document.getElementById("auth-screen").hidden = false;
 }
 
-async function showAppShell() {
+function resolveInitialSpace(initialHash) {
+  if (initialHash === "joint" || initialHash === "joint-stats") return "joint";
+  if (["home", "activity", "stats", "wallet", "assets", "debt", "fixed", "wishlist"].includes(initialHash)) {
+    return "personal";
+  }
+  return AppStore.activeSpace;
+}
+
+async function showAppShell(sessionUser = null) {
+  const boot = document.getElementById("boot-screen");
+  if (boot) boot.hidden = true;
   document.getElementById("auth-screen").hidden = true;
   document.getElementById("app-shell").hidden = false;
+
+  const view = document.getElementById("app-view");
+  if (view) {
+    view.innerHTML = `<div class="loading-state"><div class="spinner"></div><p>Loading your finances…</p></div>`;
+  }
+
   try {
-    await AppStore.loadCore();
-    const { data: userData } = await window.supabaseClient.auth.getUser();
-    const userMeta = (userData && userData.user && userData.user.user_metadata) || {};
+    if (sessionUser) {
+      window.SupabaseAuthCache?.setUser(sessionUser);
+    }
+
+    const initialHash = window.location.hash.replace(/^#/, "") || "";
+    const initialSpace = resolveInitialSpace(initialHash);
+    AppStore.activeSpace = initialSpace;
+    syncSpaceUi();
+
+    // Load only profile + active space in parallel (no redundant /auth/v1/user or unused personal fetch)
+    if (initialSpace === "joint") {
+      await withTimeout(
+        Promise.all([AppStore.loadJoint(AppStore.selectedMonth), AppStore.loadProfile()]),
+        BOOT_TIMEOUT_MS,
+        "Loading Joint Account"
+      );
+    } else {
+      await withTimeout(AppStore.loadCore(), BOOT_TIMEOUT_MS, "Loading data");
+    }
+
+    const userMeta = (sessionUser && sessionUser.user_metadata) || {};
     const googleName = String(userMeta.full_name || userMeta.name || "").trim();
     if ((!AppStore.profile || !AppStore.profile.name) && googleName) {
       AppStore.profile = {
@@ -551,18 +678,46 @@ async function showAppShell() {
         name: googleName,
       };
     }
-    const initialHash = window.location.hash.replace(/^#/, "") || "home";
-    navigateTo(initialHash, false);
+
+    const startRoute = initialHash || (initialSpace === "joint" ? "joint" : "home");
+    navigateTo(startRoute, false);
   } catch (err) {
-    const view = document.getElementById("app-view");
     if (view) {
-      view.innerHTML = `<div class="card empty-state"><p>Failed to load data: ${escapeHtml(err.message)}</p></div>`;
+      view.innerHTML = `
+        <div class="card empty-state">
+          <div class="empty-state-emoji">⚠️</div>
+          <p style="margin:0 0 14px;">Failed to load data: ${escapeHtml(err.message)}</p>
+          <button type="button" class="btn btn-primary btn-sm" id="shell-retry-btn">Try Again</button>
+        </div>
+      `;
+      view.querySelector("#shell-retry-btn")?.addEventListener("click", () => {
+        showAppShell(sessionUser || window.SupabaseAuthCache?.getUser() || null);
+      });
     }
   }
 }
 
 async function bootstrapApp() {
   initTheme();
+
+  document.getElementById("boot-retry-btn")?.addEventListener("click", () => {
+    window.location.reload();
+  });
+  document.getElementById("boot-signout-btn")?.addEventListener("click", async () => {
+    if (window.supabaseClient) {
+      await window.supabaseClient.auth.signOut({ scope: "local" }).catch(() => {});
+    }
+    window.SupabaseAuthCache?.clear();
+    showAuthScreen();
+  });
+
+  if (!window.supabaseClient) {
+    showBootError(
+      window.SupabaseBootError ||
+        "Unable to connect to the database client. Please check your internet connection and try again."
+    );
+    return;
+  }
 
   document.getElementById("theme-toggle-btn")?.addEventListener("click", () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -640,22 +795,63 @@ async function bootstrapApp() {
   }
 
   let appShown = false;
-  window.supabaseClient.auth.onAuthStateChange(async (event, session) => {
+  // IMPORTANT: Keep onAuthStateChange synchronous — awaiting Supabase calls inside this
+  // callback can deadlock GoTrue's internal session lock (navigator.locks) on mobile Safari/Chrome.
+  window.supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT") {
+      appShown = false;
+      window.SupabaseAuthCache?.clear();
+      AppStore.txData = null;
+      AppStore.jointData = null;
+      AppStore.assetsData = null;
+      AppStore.debtsData = null;
+      AppStore.fixedData = null;
+      AppStore.wishlistData = null;
+      showAuthScreen();
+      return;
+    }
+
+    if (session?.user) {
+      window.SupabaseAuthCache?.setUser(session.user);
+    }
+
     if (event === "SIGNED_IN" && session && !appShown) {
       appShown = true;
-      await showAppShell();
-    } else if (event === "SIGNED_OUT") {
-      appShown = false;
-      showAuthScreen();
+      const user = session.user;
+      setTimeout(() => {
+        showAppShell(user);
+      }, 0);
     }
   });
 
-  const { data } = await window.supabaseClient.auth.getSession();
-  if (data?.session) {
-    appShown = true;
-    await showAppShell();
-  } else {
-    showAuthScreen();
+  try {
+    const { data, error } = await withTimeout(
+      window.supabaseClient.auth.getSession(),
+      BOOT_TIMEOUT_MS,
+      "Session check"
+    );
+    if (error) {
+      // Stale/invalid refresh token: clear local state and let the user sign in again cleanly
+      await window.supabaseClient.auth.signOut({ scope: "local" }).catch(() => {});
+      window.SupabaseAuthCache?.clear();
+      showAuthScreen();
+      showToast("Your session expired. Please sign in again.", true);
+      return;
+    }
+    if (data?.session) {
+      window.SupabaseAuthCache?.setUser(data.session.user);
+      if (!appShown) {
+        appShown = true;
+        await showAppShell(data.session.user);
+      }
+    } else {
+      showAuthScreen();
+    }
+  } catch (err) {
+    showBootError(
+      err && err.message ? err.message : "Could not connect to Expense Tracker.",
+      true
+    );
   }
 }
 

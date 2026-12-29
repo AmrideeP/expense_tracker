@@ -1305,6 +1305,10 @@ html[data-theme="dark"] .toast {
   flex-shrink: 0;
 }
 
+.btn[hidden] {
+  display: none;
+}
+
 .app-shell[hidden],
 .auth-screen[hidden] {
   display: none;

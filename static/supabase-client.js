@@ -3,12 +3,48 @@
 const SUPABASE_URL = "https://xywjrdiojxbngswphimi.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh5d2pyZGlvanhibmdzd3BoaW1pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg1NDE0MjksImV4cCI6MjExNDExNzQyOX0.Bt7jFRKfsD3ridh8FYqhtQYCAWagzX4k7KFPIFThGdY";
 
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const sb =
+  window.supabase && typeof window.supabase.createClient === "function"
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+    : null;
 window.supabaseClient = sb;
+window.SupabaseBootError = sb
+  ? ""
+  : "Unable to load the database client library. Check your internet connection and try again.";
 
 let lastDeletedTxId = null;
 let lastDeletedJointTxId = null;
 let trashPurgeAttempted = false;
+let cachedSessionUser = null;
+let cachedJointMembership = null;
+
+const TRASH_PURGE_STORAGE_KEY = "last_trash_purge_at";
+const TRASH_PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function clearAuthCache() {
+  cachedSessionUser = null;
+  cachedJointMembership = null;
+  trashPurgeAttempted = false;
+}
+
+window.SupabaseAuthCache = {
+  setUser(user) {
+    const nextId = user && user.id ? user.id : null;
+    const prevId = cachedSessionUser && cachedSessionUser.id ? cachedSessionUser.id : null;
+    if (prevId && nextId !== prevId) {
+      cachedJointMembership = null;
+      trashPurgeAttempted = false;
+    }
+    cachedSessionUser = user || null;
+  },
+  getUser() {
+    return cachedSessionUser;
+  },
+  getUserId() {
+    return cachedSessionUser && cachedSessionUser.id ? cachedSessionUser.id : null;
+  },
+  clear: clearAuthCache,
+};
 
 function sbRound(v) {
   return Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
@@ -68,18 +104,42 @@ async function callRpcOrFallback(rpcName, params, fallbackFn) {
   throw new Error(error.message || `RPC ${rpcName} failed`);
 }
 
-async function maybePurgeExpiredTrash() {
-  if (trashPurgeAttempted) return;
+function maybePurgeExpiredTrash() {
+  if (trashPurgeAttempted || !sb) return;
   trashPurgeAttempted = true;
-  const { error } = await sb.rpc("purge_expired_trash", { p_days: 90 });
-  if (error && !isMissingRpcError(error)) {
-    console.warn("Trash purge skipped:", error.message);
+  try {
+    const lastRun = Number(localStorage.getItem(TRASH_PURGE_STORAGE_KEY) || 0);
+    if (lastRun && Date.now() - lastRun < TRASH_PURGE_INTERVAL_MS) return;
+    localStorage.setItem(TRASH_PURGE_STORAGE_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage access errors (private browsing, etc.)
   }
+  // Fire-and-forget so startup rendering is never blocked by trash cleanup
+  Promise.resolve(sb.rpc("purge_expired_trash", { p_days: 90 }))
+    .then(({ error }) => {
+      if (error && !isMissingRpcError(error)) {
+        console.warn("Trash purge skipped:", error.message);
+      }
+    })
+    .catch((err) => {
+      console.warn("Trash purge skipped:", err && err.message ? err.message : err);
+    });
 }
 
 async function getCurrentUserId() {
+  if (cachedSessionUser && cachedSessionUser.id) {
+    return cachedSessionUser.id;
+  }
+  // Prefer local session read (no network round-trip) before falling back to /auth/v1/user
+  const { data: sessionData } = await sb.auth.getSession();
+  const sessionUser = sessionData && sessionData.session ? sessionData.session.user : null;
+  if (sessionUser && sessionUser.id) {
+    cachedSessionUser = sessionUser;
+    return sessionUser.id;
+  }
   const { data, error } = await sb.auth.getUser();
   if (error || !data?.user) throw new Error("Please sign in to continue.");
+  cachedSessionUser = data.user;
   return data.user.id;
 }
 
@@ -141,7 +201,7 @@ async function resolveAccountId(txType, rawAccountId) {
 }
 
 async function getTransactionsSummary() {
-  await maybePurgeExpiredTrash();
+  maybePurgeExpiredTrash();
   const [{ data: allTx, error: txErr }, { data: banks, error: bankErr }] = await Promise.all([
     sb.from("transactions").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }),
     sb.from("assets").select("*").eq("section", "bank").order("created_at", { ascending: false }),
@@ -267,8 +327,11 @@ async function getWishlistSummary() {
   return { items: items || [] };
 }
 
-async function getJointMembership() {
+async function getJointMembership(forceRefresh = false) {
   const uid = await getCurrentUserId();
+  if (!forceRefresh && cachedJointMembership && cachedJointMembership.user_id === uid) {
+    return cachedJointMembership;
+  }
   const { data: member, error: mErr } = await sb
     .from("household_members")
     .select("household_id, display_name")
@@ -276,21 +339,28 @@ async function getJointMembership() {
     .limit(1)
     .maybeSingle();
   if (mErr) throw new Error(mErr.message);
-  if (!member) return null;
+  if (!member) {
+    cachedJointMembership = null;
+    return null;
+  }
 
   const [{ data: household, error: hErr }, { data: members, error: memsErr }] = await Promise.all([
     sb.from("households").select("*").eq("id", member.household_id).maybeSingle(),
     sb.from("household_members").select("user_id, display_name").eq("household_id", member.household_id),
   ]);
   if (hErr) throw new Error(hErr.message);
-  if (!household) return null;
+  if (!household) {
+    cachedJointMembership = null;
+    return null;
+  }
 
-  return {
+  cachedJointMembership = {
     household,
     display_name: member.display_name || "",
     user_id: uid,
     members: memsErr ? [{ user_id: uid, display_name: member.display_name || "" }] : members || [],
   };
+  return cachedJointMembership;
 }
 
 function recomputeJointSummary(baseData, monthKey) {
@@ -336,35 +406,101 @@ function recomputeJointSummary(baseData, monthKey) {
 window.recomputeJointSummary = recomputeJointSummary;
 
 async function getJointSummary(monthKey) {
-  const membership = await getJointMembership();
-  if (!membership) {
-    return {
-      linked: false,
-      household: null,
-      display_name: "",
-      members: [],
-      month: monthKey || sbLocalMonthKey(),
-      transactions: [],
-      all_transactions: [],
-      deleted: [],
-      opening_rollover: 0,
-      month_income: 0,
-      month_expenses: 0,
-      closing_balance: 0,
-      total_income: 0,
-      total_expenses: 0,
-      total_balance: 0,
-    };
-  }
-
   const mk = monthKey || sbLocalMonthKey();
-  const { data: rows, error } = await sb
-    .from("joint_transactions")
-    .select("*")
-    .eq("household_id", membership.household.id)
-    .order("date", { ascending: false })
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(error.message);
+  const uid = await getCurrentUserId();
+
+  // Fast path: membership already cached for this user (1 round-trip)
+  let membership =
+    cachedJointMembership && cachedJointMembership.user_id === uid
+      ? cachedJointMembership
+      : null;
+
+  let rows = null;
+  if (membership) {
+    const { data, error } = await sb
+      .from("joint_transactions")
+      .select("*")
+      .eq("household_id", membership.household.id)
+      .order("date", { ascending: false })
+      .order("created_at", { ascending: false });
+    if (error) throw new Error(error.message);
+    rows = data || [];
+  } else {
+    // Cold path: fetch own membership row first, then household, members, and transactions in parallel (2 hops total)
+    const { data: member, error: mErr } = await sb
+      .from("household_members")
+      .select("household_id, display_name")
+      .eq("user_id", uid)
+      .limit(1)
+      .maybeSingle();
+    if (mErr) throw new Error(mErr.message);
+    if (!member) {
+      cachedJointMembership = null;
+      return {
+        linked: false,
+        household: null,
+        display_name: "",
+        members: [],
+        month: mk,
+        transactions: [],
+        all_transactions: [],
+        deleted: [],
+        opening_rollover: 0,
+        month_income: 0,
+        month_expenses: 0,
+        closing_balance: 0,
+        total_income: 0,
+        total_expenses: 0,
+        total_balance: 0,
+      };
+    }
+
+    const [
+      { data: household, error: hErr },
+      { data: members, error: memsErr },
+      { data: txRows, error: txErr },
+    ] = await Promise.all([
+      sb.from("households").select("*").eq("id", member.household_id).maybeSingle(),
+      sb.from("household_members").select("user_id, display_name").eq("household_id", member.household_id),
+      sb
+        .from("joint_transactions")
+        .select("*")
+        .eq("household_id", member.household_id)
+        .order("date", { ascending: false })
+        .order("created_at", { ascending: false }),
+    ]);
+    if (hErr) throw new Error(hErr.message);
+    if (txErr) throw new Error(txErr.message);
+    if (!household) {
+      cachedJointMembership = null;
+      return {
+        linked: false,
+        household: null,
+        display_name: "",
+        members: [],
+        month: mk,
+        transactions: [],
+        all_transactions: [],
+        deleted: [],
+        opening_rollover: 0,
+        month_income: 0,
+        month_expenses: 0,
+        closing_balance: 0,
+        total_income: 0,
+        total_expenses: 0,
+        total_balance: 0,
+      };
+    }
+
+    membership = {
+      household,
+      display_name: member.display_name || "",
+      user_id: uid,
+      members: memsErr ? [{ user_id: uid, display_name: member.display_name || "" }] : members || [],
+    };
+    cachedJointMembership = membership;
+    rows = txRows || [];
+  }
 
   const all = rows || [];
   const active = all.filter((r) => !r.deleted_at);
@@ -1068,14 +1204,30 @@ window.SupabaseApi = {
           .update(updates)
           .eq("id", membership.household.id);
         if (error) throw new Error(error.message);
+        if (cachedJointMembership && cachedJointMembership.household.id === membership.household.id) {
+          cachedJointMembership = {
+            ...cachedJointMembership,
+            household: { ...cachedJointMembership.household, ...updates },
+          };
+        }
       }
       if (body.display_name !== undefined) {
+        const nextName = String(body.display_name || "").trim();
         const { error: mErr } = await sb
           .from("household_members")
-          .update({ display_name: String(body.display_name || "").trim() })
+          .update({ display_name: nextName })
           .eq("household_id", membership.household.id)
           .eq("user_id", membership.user_id);
         if (mErr) throw new Error(mErr.message);
+        if (cachedJointMembership && cachedJointMembership.user_id === membership.user_id) {
+          cachedJointMembership = {
+            ...cachedJointMembership,
+            display_name: nextName,
+            members: (cachedJointMembership.members || []).map((m) =>
+              m.user_id === membership.user_id ? { ...m, display_name: nextName } : m
+            ),
+          };
+        }
       }
       return getJointSummary(body.month);
     }

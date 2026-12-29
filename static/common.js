@@ -421,14 +421,25 @@ const AppStore = {
     this.profile.monthly_budget = Number(val || 0);
   },
 
+  async loadProfile() {
+    const profile = await apiFetch("/api/profile").catch(() => ({ name: "", monthly_budget: 0 }));
+    this.profile = profile || { name: "", monthly_budget: 0 };
+    return this.profile;
+  },
+
   async loadCore() {
     const [txData, profile] = await Promise.all([
       apiFetch("/api/transactions"),
-      apiFetch("/api/profile").catch(() => ({ name: "", monthly_budget: 0 })),
+      this.loadProfile(),
     ]);
     this.txData = txData;
-    this.profile = profile || { name: "", monthly_budget: 0 };
     return txData;
+  },
+
+  async ensurePersonalLoaded() {
+    if (this.txData) return this.txData;
+    this.txData = await apiFetch("/api/transactions");
+    return this.txData;
   },
 
   async loadJoint(monthKey = this.selectedMonth) {

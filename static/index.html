@@ -10,9 +10,24 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="theme-color" content="#f6f7fb" id="meta-theme-color" />
     <title>Expense Tracker</title>
+    <link rel="preconnect" href="https://xywjrdiojxbngswphimi.supabase.co" crossorigin />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <div id="boot-screen" class="auth-screen">
+      <div class="auth-card card">
+        <div class="auth-logo">💸</div>
+        <h1 class="auth-title">Expense Tracker</h1>
+        <div id="boot-spinner" class="spinner" style="margin:14px auto 12px;"></div>
+        <p class="auth-subtitle" id="boot-message" style="margin-bottom:0;">Loading your finances…</p>
+        <div id="boot-actions" style="display:none;margin-top:18px;gap:10px;flex-direction:column;">
+          <button type="button" class="btn btn-primary btn-block" id="boot-retry-btn">Try Again</button>
+          <button type="button" class="btn btn-secondary btn-block" id="boot-signout-btn" hidden>Sign Out</button>
+        </div>
+      </div>
+    </div>
+
     <div id="auth-screen" class="auth-screen" hidden>
       <div class="auth-card card">
         <div class="auth-logo">💸</div>
@@ -153,16 +168,16 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
-    <script src="/supabase-client.js"></script>
-    <script src="/common.js"></script>
-    <script src="/views/home.js"></script>
-    <script src="/views/activity.js"></script>
-    <script src="/views/stats.js"></script>
-    <script src="/views/wallet.js"></script>
-    <script src="/views/joint.js"></script>
-    <script src="/app.js"></script>
-    <script src="/analytics.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
+    <script defer src="/supabase-client.js"></script>
+    <script defer src="/common.js"></script>
+    <script defer src="/views/home.js"></script>
+    <script defer src="/views/activity.js"></script>
+    <script defer src="/views/stats.js"></script>
+    <script defer src="/views/wallet.js"></script>
+    <script defer src="/views/joint.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/analytics.js"></script>
     <script defer src="/_vercel/insights/script.js"></script>
   </body>
 </html>

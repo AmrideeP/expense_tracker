@@ -251,7 +251,19 @@ async function renderJointHomeView(container) {
   let data = getOrRecomputeJointData(monthKey);
   if (!data) {
     container.innerHTML = `<div class="loading-state"><div class="spinner"></div><p>Loading Joint Account…</p></div>`;
-    data = await AppStore.loadJoint(monthKey);
+    try {
+      data = await AppStore.loadJoint(monthKey);
+    } catch (err) {
+      container.innerHTML = `
+        <div class="card empty-state">
+          <div class="empty-state-emoji">⚠️</div>
+          <p style="margin:0 0 12px;">Failed to load Joint Account: ${escapeHtml(err.message)}</p>
+          <button type="button" class="btn btn-primary btn-sm" id="joint-retry-btn">Try Again</button>
+        </div>
+      `;
+      container.querySelector("#joint-retry-btn")?.addEventListener("click", () => renderJointHomeView(container));
+      return;
+    }
   }
 
   if (!data.linked) {
@@ -438,7 +450,19 @@ async function renderJointStatsView(container) {
   let data = getOrRecomputeJointData(monthKey);
   if (!data) {
     container.innerHTML = `<div class="loading-state"><div class="spinner"></div></div>`;
-    data = await AppStore.loadJoint(monthKey);
+    try {
+      data = await AppStore.loadJoint(monthKey);
+    } catch (err) {
+      container.innerHTML = `
+        <div class="card empty-state">
+          <div class="empty-state-emoji">⚠️</div>
+          <p style="margin:0 0 12px;">Failed to load Joint Statistics: ${escapeHtml(err.message)}</p>
+          <button type="button" class="btn btn-primary btn-sm" id="jstats-retry-btn">Try Again</button>
+        </div>
+      `;
+      container.querySelector("#jstats-retry-btn")?.addEventListener("click", () => renderJointStatsView(container));
+      return;
+    }
   }
 
   const periodTx = data.transactions || [];
