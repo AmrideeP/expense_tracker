@@ -427,8 +427,9 @@ async function renderJointHomeView(container) {
   });
 
   container.querySelector("#joint-export-csv")?.addEventListener("click", () => {
-    exportJointCsv(data.all_transactions || []);
-    showToast("Joint CSV exported");
+    if (exportJointCsv(data.all_transactions || [])) {
+      showToast("Joint CSV exported");
+    }
   });
 }
 

@@ -1149,22 +1149,40 @@ function sbEscapeCsv(v) {
   return `"${str.replace(/"/g, '""')}"`;
 }
 
-function exportJointCsv(transactions) {
-  const headers = ["id", "date", "type", "category", "description", "amount", "added_by_name"];
-  const rows = [
-    headers.join(","),
-    ...(transactions || []).map((t) => headers.map((h) => sbEscapeCsv(t[h])).join(",")),
-  ];
-  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+function triggerCsvDownload(csvContent, filename) {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `joint_account_${sbLocalTodayIso()}.csv`;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportJointCsv(transactions) {
+  const list = transactions || [];
+  if (!list.length) {
+    if (typeof showToast === "function") showToast("No joint entries to export", true);
+    return false;
+  }
+  const headers = ["id", "date", "type", "category", "description", "amount", "added_by_name"];
+  const rows = [
+    headers.join(","),
+    ...list.map((t) => headers.map((h) => sbEscapeCsv(t[h])).join(",")),
+  ];
+  triggerCsvDownload(rows.join("\n"), `joint_account_${sbLocalTodayIso()}.csv`);
+  return true;
 }
 
 function exportTransactionsCsv(transactions, bankAccounts = null) {
+  const list = transactions || [];
+  if (!list.length) {
+    if (typeof showToast === "function") showToast("No transactions to export", true);
+    return false;
+  }
   const acctMap = new Map(
     (bankAccounts || (window.AppStore && window.AppStore.txData && window.AppStore.txData.bank_accounts) || []).map(
       (b) => [String(b.id), b.name]
@@ -1173,7 +1191,7 @@ function exportTransactionsCsv(transactions, bankAccounts = null) {
   const headers = ["id", "date", "type", "category", "description", "amount", "account"];
   const rows = [
     headers.join(","),
-    ...(transactions || []).map((t) => {
+    ...list.map((t) => {
       const acctName = !t.account_id
         ? ""
         : t.account_id === "cash"
@@ -1183,11 +1201,6 @@ function exportTransactionsCsv(transactions, bankAccounts = null) {
       return values.map(sbEscapeCsv).join(",");
     }),
   ];
-  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `transactions_${sbLocalTodayIso()}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerCsvDownload(rows.join("\n"), `transactions_${sbLocalTodayIso()}.csv`);
+  return true;
 }

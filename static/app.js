@@ -200,7 +200,6 @@ function openProfileSheet() {
         </div>
         <button type="submit" class="btn btn-primary btn-block">Save Settings</button>
         <button type="button" class="btn btn-secondary btn-block" id="prof-export-btn">⬇ Export Transactions CSV</button>
-        <button type="button" class="btn btn-secondary btn-block" id="prof-sample-btn">✨ Load Sample Data</button>
         <button type="button" class="btn btn-danger btn-block" id="prof-signout-btn">Sign Out</button>
       </form>
     `;
@@ -215,27 +214,13 @@ function openProfileSheet() {
     });
 
     body.querySelector("#prof-export-btn").addEventListener("click", () => {
-      exportTransactionsCsv(
-        (AppStore.txData && AppStore.txData.transactions) || [],
-        (AppStore.txData && AppStore.txData.bank_accounts) || []
-      );
-      showToast("CSV exported");
-    });
-
-    body.querySelector("#prof-sample-btn").addEventListener("click", async () => {
-      const btn = body.querySelector("#prof-sample-btn");
-      btn.disabled = true;
-      btn.textContent = "Loading sample data…";
-      try {
-        await loadSampleDataIntoSupabase();
-        closeSheet();
-        await AppStore.loadCore();
-        renderCurrentRoute();
-        showToast("Sample data loaded!");
-      } catch (err) {
-        showToast(err.message, true);
-        btn.disabled = false;
-        btn.textContent = "✨ Load Sample Data";
+      if (
+        exportTransactionsCsv(
+          (AppStore.txData && AppStore.txData.transactions) || [],
+          (AppStore.txData && AppStore.txData.bank_accounts) || []
+        )
+      ) {
+        showToast("CSV exported");
       }
     });
 
@@ -544,72 +529,6 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
 
     renderSheetContent();
   });
-}
-
-/* ==================== SAMPLE DATA LOADER ==================== */
-async function loadSampleDataIntoSupabase() {
-  const assetsRes = await apiFetch("/api/assets");
-  let hdfcId = "cash";
-  let iciciId = "cash";
-  if (!assetsRes.bank_accounts.length) {
-    const hdfc = await apiFetch("/api/assets", {
-      method: "POST",
-      body: JSON.stringify({
-        section: "bank",
-        name: "HDFC Savings",
-        category: "Savings",
-        institution: "HDFC Bank",
-        amount: 85000,
-        is_default: true,
-        notes: "Primary daily account",
-      }),
-    });
-    const icici = await apiFetch("/api/assets", {
-      method: "POST",
-      body: JSON.stringify({
-        section: "bank",
-        name: "ICICI Salary",
-        category: "Salary",
-        institution: "ICICI Bank",
-        amount: 42500,
-        is_default: false,
-        notes: "Salary & shopping",
-      }),
-    });
-    await apiFetch("/api/assets", {
-      method: "POST",
-      body: JSON.stringify({
-        section: "asset",
-        name: "Nifty 50 Index Fund",
-        category: "Mutual Funds",
-        institution: "Zerodha Coin",
-        amount: 145000,
-      }),
-    });
-    hdfcId = hdfc.asset.id;
-    iciciId = icici.asset.id;
-  } else {
-    hdfcId = assetsRes.bank_accounts[0].id;
-    iciciId = (assetsRes.bank_accounts[1] || assetsRes.bank_accounts[0]).id;
-  }
-
-  const mk = getCurrentMonthKey();
-  const today = getLocalTodayIso();
-  const yest = getYesterdayIso();
-  const samples = [
-    { type: "income", date: `${mk}-01`, category: "Salary", description: "Monthly Salary", amount: 85000, account_id: hdfcId },
-    { type: "expense", date: `${mk}-03`, category: "Home", description: "Apartment Rent", amount: 22000, account_id: hdfcId },
-    { type: "expense", date: `${mk}-06`, category: "Bills", description: "Electricity Bill", amount: 1850, account_id: hdfcId },
-    { type: "expense", date: `${mk}-10`, category: "Groceries", description: "BigBasket Groceries", amount: 3420, account_id: hdfcId },
-    { type: "withdrawal", date: `${mk}-12`, category: "Cash", description: "ATM Cash Withdrawal", amount: 5000, account_id: "" },
-    { type: "expense", date: `${mk}-14`, category: "Shopping", description: "Winter Jacket", amount: 4899, account_id: iciciId },
-    { type: "income", date: `${mk}-15`, category: "Freelance", description: "Design Consultation", amount: 18500, account_id: iciciId },
-    { type: "expense", date: yest, category: "Transport", description: "Metro Card Recharge", amount: 500, account_id: hdfcId },
-    { type: "expense", date: today, category: "Food", description: "Third Wave Coffee", amount: 340, account_id: "cash" },
-  ];
-  for (const s of samples) {
-    await apiFetch("/api/transactions", { method: "POST", body: JSON.stringify(s) });
-  }
 }
 
 /* ==================== AUTH & BOOTSTRAP ==================== */

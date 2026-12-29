@@ -264,11 +264,14 @@ function renderActivityView(container) {
   });
 
   container.querySelector("#act-export-csv")?.addEventListener("click", () => {
-    exportTransactionsCsv(
-      (AppStore.txData && AppStore.txData.transactions) || [],
-      (AppStore.txData && AppStore.txData.bank_accounts) || []
-    );
-    showToast("All transactions exported to CSV");
+    if (
+      exportTransactionsCsv(
+        (AppStore.txData && AppStore.txData.transactions) || [],
+        (AppStore.txData && AppStore.txData.bank_accounts) || []
+      )
+    ) {
+      showToast("All transactions exported to CSV");
+    }
   });
 
   container.querySelector("#act-delete-month")?.addEventListener("click", () => {
