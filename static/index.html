@@ -1,252 +1,138 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Expense Tracker — CSV Backend</title>
-    <link rel="stylesheet" href="styles.css" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="theme-color" content="#f6f7fb" id="meta-theme-color" />
+    <title>Expense Tracker</title>
+    <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div class="container">
-      <header class="header">
-        <div>
-          <h1>Expense Tracker</h1>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="header-left">
+          <div class="header-greeting" id="header-subtitle">Personal Finance</div>
+          <h1 class="header-title" id="header-title">Welcome back</h1>
         </div>
-        <div class="header-actions">
-          <nav class="page-nav" aria-label="Pages">
-            <a class="page-nav-link active" href="/" aria-current="page">Transactions <svg class="nav-tab-icon nav-icon-tx" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 16V4m0 0L3 8m4-4l4 4"/><path d="M17 8v12m0 0l4-4m-4 4l-4-4"/></svg></a>
-            <a class="page-nav-link" href="/assets.html">Assets <svg class="nav-tab-icon nav-icon-assets" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M3 10h18"/><path d="M12 3l9 7H3l9-7z"/><path d="M6 10v11"/><path d="M10 10v11"/><path d="M14 10v11"/><path d="M18 10v11"/></svg></a>
-            <a class="page-nav-link" href="/debt.html">Debt <svg class="nav-tab-icon nav-icon-debt" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></a>
-            <a class="page-nav-link" href="/fixed.html">Fixed Expenses <svg class="nav-tab-icon nav-icon-fixed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></svg></a>
-            <a class="page-nav-link" href="/wishlist.html">Wishlist <svg class="wishlist-heart-icon" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></a>
-            <a class="page-nav-link" href="/stats.html">Statistics <svg class="nav-tab-icon nav-icon-stats" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg></a>
-          </nav>
-          <button type="button" class="profile-icon-btn" id="profile-btn" title="Profile" aria-label="Profile">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <div class="header-right">
+          <button
+            type="button"
+            class="icon-btn"
+            id="theme-toggle-btn"
+            aria-label="Toggle dark mode"
+            title="Toggle theme"
+          >
+            <svg class="icon-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="5" />
+              <line x1="12" y1="1" x2="12" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="23" />
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+              <line x1="1" y1="12" x2="3" y2="12" />
+              <line x1="21" y1="12" x2="23" y2="12" />
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="avatar-btn"
+            id="profile-btn"
+            aria-label="Profile and settings"
+            title="Profile & Settings"
+          >
+            <span id="header-avatar-text">U</span>
           </button>
         </div>
       </header>
 
+      <main id="app-view" class="app-view" aria-live="polite">
+        <div class="loading-state">
+          <div class="spinner"></div>
+          <p>Loading your finances…</p>
+        </div>
+      </main>
+
       <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-      <section class="summary-grid" aria-label="Financial summary">
-        <div class="card summary-card income-card">
-          <span class="label">Total Income</span>
-          <strong class="value" id="total-income">₹0.00</strong>
-          <span class="meta" id="income-count">0 entries</span>
-        </div>
-        <div class="card summary-card expense-card">
-          <span class="label">Total Expenses</span>
-          <strong class="value" id="total-expenses">₹0.00</strong>
-          <span class="meta" id="expense-count">0 entries</span>
-        </div>
-        <div class="card summary-card balance-card">
-          <span class="label">Net Balance</span>
-          <strong class="value" id="net-balance">₹0.00</strong>
-          <span class="meta" id="total-count">0 total entries</span>
-        </div>
-        <div class="card summary-card withdrawal-card">
-          <span class="label">Cash Withdrawn</span>
-          <strong class="value" id="total-withdrawals">₹0.00</strong>
-          <span class="meta" id="withdrawal-count">0 withdrawals · memo only</span>
-        </div>
-      </section>
+      <nav class="bottom-nav" aria-label="Primary navigation">
+        <button type="button" class="nav-item active" data-route="home" aria-label="Home">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <polyline points="9 22 9 12 15 12 15 22" />
+          </svg>
+          <span>Home</span>
+        </button>
 
-      <section class="card form-card" aria-label="Add transaction">
-        <h2>Add Entry</h2>
-        <form id="tx-form" class="tx-form">
-          <div class="field">
-            <label for="tx-type">Type</label>
-            <select id="tx-type" name="type" required>
-              <option value="expense">Expense</option>
-              <option value="income">Income</option>
-              <option value="withdrawal">Cash Withdrawal</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="tx-date">Date</label>
-            <input type="date" id="tx-date" name="date" required />
-          </div>
-          <div class="field">
-            <label for="tx-account">Account</label>
-            <select id="tx-account" name="account_id">
-              <option value="cash">Cash</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="tx-category">Category</label>
-            <input
-              type="text"
-              id="tx-category"
-              name="category"
-              list="category-suggestions"
-              placeholder="e.g. Groceries"
-              required
-            />
-            <datalist id="category-suggestions"></datalist>
-          </div>
-          <div class="field field-wide">
-            <label for="tx-description">Description</label>
-            <input
-              type="text"
-              id="tx-description"
-              name="description"
-              placeholder="What was this for?"
-              required
-            />
-          </div>
-          <div class="field">
-            <label for="tx-amount">Amount</label>
-            <input
-              type="number"
-              id="tx-amount"
-              name="amount"
-              step="0.01"
-              min="0.01"
-              placeholder="0.00"
-              required
-            />
-          </div>
-          <div class="field field-submit">
-            <button type="submit" class="btn btn-primary" id="submit-btn">
-              Add Entry
-            </button>
-          </div>
-        </form>
-      </section>
+        <button type="button" class="nav-item" data-route="activity" aria-label="Activity">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 16V4m0 0L3 8m4-4l4 4" />
+            <path d="M17 8v12m0 0l4-4m-4 4l-4-4" />
+          </svg>
+          <span>Activity</span>
+        </button>
 
-      <section class="card list-card" aria-label="Transactions">
-        <div class="period-bar" aria-label="Select month and year">
-          <div class="period-controls">
-            <button type="button" class="btn btn-secondary btn-sm nav-btn" id="prev-month-btn" title="Previous month" aria-label="Previous month">
-              &lsaquo;
-            </button>
-            <select id="month-select" aria-label="Select month">
-              <option value="all">All Months</option>
-            </select>
-            <select id="year-select" aria-label="Select year">
-              <option value="all">All Years</option>
-            </select>
-            <button type="button" class="btn btn-secondary btn-sm nav-btn" id="next-month-btn" title="Next month" aria-label="Next month">
-              &rsaquo;
-            </button>
-          </div>
-          <div class="period-summary-wrap">
-            <button
-              type="button"
-              class="btn btn-undo btn-sm"
-              id="undo-delete-btn"
-              disabled
-            >
-              Undo Delete
-            </button>
-            <button
-              type="button"
-              class="btn btn-danger-outline btn-sm"
-              id="delete-month-btn"
-              disabled
-            >
-              Delete All
-            </button>
-            <div class="period-summary" id="period-label">Loading period…</div>
-          </div>
-        </div>
+        <button type="button" class="nav-fab" id="fab-add-btn" aria-label="Add transaction">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
 
-        <div class="list-toolbar">
-          <div class="tabs" role="tablist" aria-label="Filter by type">
-            <button type="button" class="tab active" data-filter="all" role="tab" aria-selected="true">
-              All
-            </button>
-            <button type="button" class="tab" data-filter="income" role="tab" aria-selected="false">
-              Income
-            </button>
-            <button type="button" class="tab" data-filter="expense" role="tab" aria-selected="false">
-              Expenses
-            </button>
-            <button type="button" class="tab" data-filter="withdrawal" role="tab" aria-selected="false">
-              Cash Withdrawal
-            </button>
-            <button type="button" class="tab" data-filter="deleted" role="tab" aria-selected="false" id="deleted-tab-btn">
-              Deleted
-            </button>
-          </div>
+        <button type="button" class="nav-item" data-route="stats" aria-label="Statistics">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21.21 15.89A10 10 0 1 1 8 2.83" />
+            <path d="M22 12A10 10 0 0 0 12 2v10z" />
+          </svg>
+        <span>Stats</span>
+        </button>
 
-          <div class="filters">
-            <input
-              type="search"
-              id="search-input"
-              placeholder="Search description or category…"
-              aria-label="Search transactions"
-            />
-            <select id="category-filter" aria-label="Filter by category">
-              <option value="all">All categories</option>
-            </select>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              id="view-toggle-btn"
-              title="Switch between unified table and split Income / Expenses columns"
-            >
-              Split View
-            </button>
-          </div>
-        </div>
-
-        <div id="unified-view"></div>
-
-        <div id="split-view" hidden></div>
-
-        <div id="deleted-view" hidden></div>
-      </section>
+        <button type="button" class="nav-item" data-route="wallet" aria-label="Wallet">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="5" width="20" height="14" rx="2" />
+            <path d="M16 12h4" />
+          </svg>
+          <span>Wallet</span>
+        </button>
+      </nav>
     </div>
 
-    <dialog id="delete-month-modal" class="modal" aria-labelledby="delete-month-modal-title">
-      <div class="modal-header">
-        <h2 id="delete-month-modal-title">Confirm Delete Month</h2>
-        <button type="button" class="icon-btn" id="close-delete-month-modal-btn" aria-label="Close">
-          &times;
-        </button>
-      </div>
-      <div class="modal-body">
-        <p id="delete-month-modal-message" class="confirm-message"></p>
-        <p class="helper-text">
-          These entries will be moved to the <strong>Deleted</strong> tab and auto-deleted permanently after <span id="delete-month-retention-days">90</span> days.
-        </p>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" id="cancel-delete-month-btn">
-            Cancel
-          </button>
-          <button type="button" class="btn btn-danger" id="confirm-delete-month-btn">
-            Confirm Delete
-          </button>
-        </div>
-      </div>
-    </dialog>
-
-    <dialog id="clear-deleted-modal" class="modal" aria-labelledby="clear-deleted-modal-title">
-      <div class="modal-header">
-        <h2 id="clear-deleted-modal-title">Clear Deleted Entries</h2>
-        <button type="button" class="icon-btn" id="close-clear-deleted-modal-btn" aria-label="Close">
-          &times;
-        </button>
-      </div>
-      <div class="modal-body">
-        <p id="clear-deleted-modal-message" class="confirm-message"></p>
-        <p class="helper-text delete-warning-text">
-          <strong>Warning:</strong> These deleted entries will be permanently removed and <strong>cannot be recovered</strong>.
-        </p>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" id="cancel-clear-deleted-btn">
-            Cancel
-          </button>
-          <button type="button" class="btn btn-danger" id="confirm-clear-deleted-btn">
-            Confirm Delete
+    <!-- Bottom Sheet / Modal -->
+    <div id="sheet-backdrop" class="sheet-backdrop" hidden>
+      <div
+        id="sheet-panel"
+        class="sheet-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sheet-title"
+      >
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 id="sheet-title" class="sheet-title">Modal</h2>
+          <button type="button" class="icon-btn sheet-close-btn" id="sheet-close-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
           </button>
         </div>
+        <div id="sheet-body" class="sheet-body"></div>
       </div>
-    </dialog>
+    </div>
 
-    <script src="common.js"></script>
-    <script src="app.js"></script>
+    <script src="/common.js"></script>
+    <script src="/views/home.js"></script>
+    <script src="/views/activity.js"></script>
+    <script src="/views/stats.js"></script>
+    <script src="/views/wallet.js"></script>
+    <script src="/app.js"></script>
   </body>
 </html>

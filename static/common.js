@@ -1,4 +1,5 @@
-/* Shared utilities for Expense Tracker pages */
+/* Shared utilities, state store, and UI helpers for Mobile Expense Tracker */
+
 const MONTH_NAMES = [
   "January",
   "February",
@@ -14,12 +15,138 @@ const MONTH_NAMES = [
   "December",
 ];
 
+const SHORT_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+const EXPENSE_CATEGORIES = [
+  { name: "Food", emoji: "🍔", color: "#f97316", bg: "rgba(249, 115, 22, 0.14)" },
+  { name: "Groceries", emoji: "🛒", color: "#10b981", bg: "rgba(16, 185, 129, 0.14)" },
+  { name: "Transport", emoji: "🚕", color: "#3b82f6", bg: "rgba(59, 130, 246, 0.14)" },
+  { name: "Shopping", emoji: "🛍️", color: "#a855f7", bg: "rgba(168, 85, 247, 0.14)" },
+  { name: "Bills", emoji: "⚡", color: "#eab308", bg: "rgba(234, 179, 8, 0.16)" },
+  { name: "Entertainment", emoji: "🎬", color: "#ec4899", bg: "rgba(236, 72, 153, 0.14)" },
+  { name: "Health", emoji: "💊", color: "#ef4444", bg: "rgba(239, 68, 68, 0.14)" },
+  { name: "Home", emoji: "🏠", color: "#06b6d4", bg: "rgba(6, 182, 212, 0.14)" },
+];
+
+const INCOME_CATEGORIES = [
+  { name: "Salary", emoji: "💼", color: "#10b981", bg: "rgba(16, 185, 129, 0.14)" },
+  { name: "Freelance", emoji: "💻", color: "#3b82f6", bg: "rgba(59, 130, 246, 0.14)" },
+  { name: "Business", emoji: "📈", color: "#8b5cf6", bg: "rgba(139, 92, 246, 0.14)" },
+  { name: "Investment", emoji: "🪙", color: "#f59e0b", bg: "rgba(245, 158, 11, 0.15)" },
+  { name: "Gift", emoji: "🎁", color: "#ec4899", bg: "rgba(236, 72, 153, 0.14)" },
+  { name: "Refund", emoji: "↩️", color: "#06b6d4", bg: "rgba(6, 182, 212, 0.14)" },
+  { name: "Other", emoji: "✨", color: "#64748b", bg: "rgba(100, 116, 139, 0.14)" },
+];
+
+const CHART_PALETTE = [
+  "#4f46e5",
+  "#10b981",
+  "#f59e0b",
+  "#ec4899",
+  "#3b82f6",
+  "#8b5cf6",
+  "#ef4444",
+  "#06b6d4",
+  "#84cc16",
+  "#f97316",
+];
+
+function getCategoryMeta(category, type = "expense") {
+  const lower = String(category || "Other").trim().toLowerCase();
+  const all = [...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES];
+  const exact = all.find((c) => c.name.toLowerCase() === lower);
+  if (exact) return exact;
+
+  if (lower.includes("food") || lower.includes("dining") || lower.includes("coffee") || lower.includes("restaurant")) {
+    return EXPENSE_CATEGORIES[0];
+  }
+  if (lower.includes("grocer")) return EXPENSE_CATEGORIES[1];
+  if (lower.includes("transport") || lower.includes("uber") || lower.includes("fuel") || lower.includes("travel")) {
+    return EXPENSE_CATEGORIES[2];
+  }
+  if (lower.includes("shop") || lower.includes("cloth")) return EXPENSE_CATEGORIES[3];
+  if (lower.includes("bill") || lower.includes("util") || lower.includes("electric") || lower.includes("internet") || lower.includes("phone") || lower.includes("recharge")) {
+    return EXPENSE_CATEGORIES[4];
+  }
+  if (lower.includes("entertain") || lower.includes("movie") || lower.includes("music") || lower.includes("game")) {
+    return EXPENSE_CATEGORIES[5];
+  }
+  if (lower.includes("health") || lower.includes("med") || lower.includes("doctor")) {
+    return EXPENSE_CATEGORIES[6];
+  }
+  if (lower.includes("home") || lower.includes("rent") || lower.includes("maint")) {
+    return EXPENSE_CATEGORIES[7];
+  }
+  if (lower.includes("loan") || lower.includes("emi") || lower.includes("debt")) {
+    return { name: category, emoji: "💳", color: "#ef4444", bg: "rgba(239, 68, 68, 0.14)" };
+  }
+  if (type === "withdrawal" || lower.includes("cash")) {
+    return { name: category || "Cash", emoji: "💵", color: "#f59e0b", bg: "rgba(245, 158, 11, 0.15)" };
+  }
+  if (type === "income") {
+    return { name: category || "Income", emoji: "💰", color: "#10b981", bg: "rgba(16, 185, 129, 0.14)" };
+  }
+  return { name: category || "Other", emoji: "🧾", color: "#64748b", bg: "rgba(100, 116, 139, 0.14)" };
+}
+
 function getLocalTodayIso() {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function getYesterdayIso() {
+  const now = new Date();
+  now.setDate(now.getDate() - 1);
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getCurrentMonthKey() {
+  return getLocalTodayIso().slice(0, 7);
+}
+
+function shiftMonthKey(monthKey, delta) {
+  const [yStr, mStr] = String(monthKey || getCurrentMonthKey()).split("-");
+  const date = new Date(Number(yStr), Number(mStr) - 1 + delta, 1);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+function formatMonthLabel(monthKey) {
+  if (!monthKey || monthKey === "all") return "All Time";
+  const [yStr, mStr] = monthKey.split("-");
+  const mIdx = Number(mStr) - 1;
+  return `${MONTH_NAMES[mIdx] || mStr} ${yStr}`;
+}
+
+function formatFriendlyDate(dateStr) {
+  if (!dateStr) return "";
+  const today = getLocalTodayIso();
+  const yesterday = getYesterdayIso();
+  if (dateStr === today) return "Today";
+  if (dateStr === yesterday) return "Yesterday";
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return dateStr;
+  return `${SHORT_MONTH_NAMES[m - 1]} ${d}, ${y}`;
 }
 
 function roundMoney(value) {
@@ -76,6 +203,7 @@ function formatIndianInput(rawValue) {
 }
 
 function attachIndianCommaFormatter(inputEl) {
+  if (!inputEl) return;
   inputEl.addEventListener("input", () => {
     const original = inputEl.value;
     const caret = inputEl.selectionStart ?? original.length;
@@ -96,319 +224,153 @@ function attachIndianCommaFormatter(inputEl) {
   });
 }
 
-let sharedToastTimer = null;
-
-function hideToast(toastEl) {
-  if (!toastEl) return;
-  if (typeof toastEl.hidePopover === "function" && toastEl.hasAttribute("popover")) {
+async function apiFetch(url, options = {}) {
+  const resp = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  let data = null;
+  const text = await resp.text();
+  if (text) {
     try {
-      toastEl.hidePopover();
-    } catch (_err) {
-      // Ignore if not currently open as a popover.
+      data = JSON.parse(text);
+    } catch {
+      data = { error: text };
     }
   }
+  if (!resp.ok) {
+    throw new Error((data && data.error) || `Request failed (${resp.status})`);
+  }
+  return data;
+}
+
+/* Toast Notification */
+let toastTimer = null;
+
+function hideToast() {
+  const toastEl = document.getElementById("toast");
+  if (!toastEl) return;
   toastEl.hidden = true;
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
 }
 
 function showToast(message, isError = false, action = null) {
   const toastEl = document.getElementById("toast");
   if (!toastEl) return;
 
-  if (!toastEl.hasAttribute("popover") && typeof toastEl.showPopover === "function") {
-    toastEl.setAttribute("popover", "manual");
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
   }
 
+  toastEl.className = `toast${isError ? " error" : ""}`;
   toastEl.innerHTML = "";
-  const textSpan = document.createElement("span");
-  textSpan.textContent = message;
-  toastEl.appendChild(textSpan);
 
-  if (action && action.label) {
-    if (typeof action.onClick === "function") {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "toast-undo-btn";
-      btn.textContent = action.label;
-      btn.addEventListener("click", () => {
-        hideToast(toastEl);
-        action.onClick();
-      });
-      toastEl.appendChild(btn);
-    } else if (action.href) {
-      const link = document.createElement("a");
-      link.href = action.href;
-      link.className = "toast-undo-btn";
-      link.style.textDecoration = "none";
-      link.textContent = action.label;
-      toastEl.appendChild(link);
-    }
-  }
+  const msgSpan = document.createElement("span");
+  msgSpan.textContent = message;
+  toastEl.appendChild(msgSpan);
 
-  toastEl.classList.toggle("error", isError);
-  toastEl.hidden = false;
-
-  if (typeof toastEl.showPopover === "function" && toastEl.hasAttribute("popover")) {
-    try {
-      toastEl.hidePopover();
-    } catch (_err) {
-      // Not open yet.
-    }
-    try {
-      toastEl.showPopover();
-    } catch (_err) {
-      // Fallback to fixed CSS positioning.
-    }
-  }
-
-  clearTimeout(sharedToastTimer);
-  sharedToastTimer = setTimeout(() => {
-    hideToast(toastEl);
-  }, action ? 6000 : 3500);
-}
-
-async function withBusy(control, fn) {
-  if (control && control.disabled) return;
-  if (control) control.disabled = true;
-  try {
-    return await fn();
-  } finally {
-    if (control) control.disabled = false;
-  }
-}
-
-function getMonthKey(dateStr) {
-  const match = /^(\d{4})-(\d{2})/.exec(String(dateStr || ""));
-  return match ? `${match[1]}-${match[2]}` : "unknown";
-}
-
-function formatMonthYearLabel(monthKey) {
-  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
-  if (!match) return monthKey === "unknown" ? "Invalid / Unknown Date" : monthKey;
-  const year = match[1];
-  const monthIdx = Number(match[2]) - 1;
-  return `${MONTH_NAMES[monthIdx] || match[2]} ${year}`;
-}
-
-function getAdjacentMonthKey(monthKey, delta) {
-  const [yearStr, monthStr] = monthKey.split("-");
-  const date = new Date(Number(yearStr), Number(monthStr) - 1 + delta, 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function initProfileWidget() {
-  const profileBtn = document.getElementById("profile-btn");
-  if (!profileBtn) return;
-
-  let currentName = "";
-  const modal = document.createElement("dialog");
-  modal.id = "profile-modal";
-  modal.className = "modal";
-  modal.setAttribute("aria-labelledby", "profile-modal-title");
-  modal.innerHTML = `
-    <div class="modal-header">
-      <h2 id="profile-modal-title">User Profile</h2>
-      <button type="button" class="icon-btn" id="close-profile-modal-btn" aria-label="Close">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="profile-display">
-        <div class="profile-avatar" id="profile-avatar" aria-hidden="true">?</div>
-        <div class="profile-info">
-          <span class="profile-label">Signed in as</span>
-          <strong class="profile-name-text" id="profile-name-text">Loading…</strong>
-        </div>
-      </div>
-      <form id="profile-form" class="profile-form">
-        <div class="field">
-          <label for="profile-name-input">User Name</label>
-          <input
-            type="text"
-            id="profile-name-input"
-            maxlength="80"
-            placeholder="Enter your name"
-            required
-          />
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" id="cancel-profile-btn">Close</button>
-          <button type="submit" class="btn btn-primary" id="save-profile-btn">Save Name</button>
-        </div>
-      </form>
-    </div>
-  `;
-  document.body.appendChild(modal);
-
-  const closeBtn = modal.querySelector("#close-profile-modal-btn");
-  const cancelBtn = modal.querySelector("#cancel-profile-btn");
-  const avatarEl = modal.querySelector("#profile-avatar");
-  const nameTextEl = modal.querySelector("#profile-name-text");
-  const formEl = modal.querySelector("#profile-form");
-  const nameInputEl = modal.querySelector("#profile-name-input");
-  const saveBtnEl = modal.querySelector("#save-profile-btn");
-
-  const renderProfile = (name) => {
-    currentName = String(name || "").trim();
-    if (currentName) {
-      nameTextEl.textContent = currentName;
-      avatarEl.textContent = currentName[0].toUpperCase();
-      profileBtn.title = `Profile (${currentName})`;
-      profileBtn.setAttribute("aria-label", `Profile (${currentName})`);
-    } else {
-      nameTextEl.textContent = "Not set yet";
-      avatarEl.textContent = "?";
-      profileBtn.title = "Profile";
-      profileBtn.setAttribute("aria-label", "Profile");
-    }
-  };
-
-  const loadProfile = async () => {
-    try {
-      const res = await fetch("/api/profile");
-      if (!res.ok) return;
-      const data = await res.json();
-      renderProfile(data.name || "");
-    } catch (_err) {
-      // Non-blocking on initial load.
-    }
-  };
-
-  profileBtn.addEventListener("click", async () => {
-    await loadProfile();
-    nameInputEl.value = currentName;
-    modal.showModal();
-    if (!currentName) {
-      nameInputEl.focus();
-    }
-  });
-
-  const closeModal = () => {
-    if (modal.open) modal.close();
-  };
-
-  closeBtn.addEventListener("click", closeModal);
-  cancelBtn.addEventListener("click", closeModal);
-
-  formEl.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const nextName = nameInputEl.value.trim();
-    if (!nextName) {
-      showToast("Please enter your name.", true);
-      nameInputEl.focus();
-      return;
-    }
-    await withBusy(saveBtnEl, async () => {
-      try {
-        const res = await fetch("/api/profile", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: nextName }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not save profile.");
-        renderProfile(data.name);
-        closeModal();
-        showToast(`Saved profile name "${data.name}".`);
-      } catch (err) {
-        showToast(err.message, true);
-      }
+  if (action && action.label && typeof action.onClick === "function") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-action";
+    btn.textContent = action.label;
+    btn.addEventListener("click", async () => {
+      hideToast();
+      await action.onClick();
     });
-  });
+    toastEl.appendChild(btn);
+  }
 
-  loadProfile();
+  toastEl.hidden = false;
+  toastTimer = setTimeout(hideToast, action ? 6000 : 3200);
 }
 
-function initPageNavDropdown() {
-  const nav = document.querySelector(".page-nav");
-  if (!nav) return;
+/* Bottom Sheet Controller */
+function openSheet(title, renderFn) {
+  const backdrop = document.getElementById("sheet-backdrop");
+  const titleEl = document.getElementById("sheet-title");
+  const bodyEl = document.getElementById("sheet-body");
+  if (!backdrop || !titleEl || !bodyEl) return;
 
-  const links = [...nav.querySelectorAll(".page-nav-link")];
-  if (links.length === 0) return;
+  titleEl.textContent = title;
+  bodyEl.innerHTML = "";
+  backdrop.hidden = false;
+  document.body.style.overflow = "hidden";
 
-  const activeLink = links.find((a) => a.classList.contains("active")) || links[0];
-  const activeSvg = activeLink.querySelector("svg");
-  const activeIconHtml = activeSvg ? activeSvg.outerHTML : "";
-  const activeLabel = activeLink.textContent.trim();
-
-  nav.classList.add("page-nav-dropdown");
-  nav.innerHTML = `
-    <button
-      type="button"
-      class="page-nav-trigger"
-      aria-haspopup="true"
-      aria-expanded="false"
-    >
-      <span class="page-nav-trigger-content">
-        ${activeIconHtml}
-        <span>${escapeHtml(activeLabel)}</span>
-      </span>
-      <svg class="page-nav-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="m6 9 6 6 6-6" />
-      </svg>
-    </button>
-    <div class="page-nav-menu" role="menu" hidden>
-      ${links
-        .map((a) => {
-          const isActive = a === activeLink;
-          const svg = a.querySelector("svg");
-          const iconHtml = svg ? svg.outerHTML : "";
-          const label = a.textContent.trim();
-          const href = a.getAttribute("href") || "/";
-          return `
-            <a
-              class="page-nav-item ${isActive ? "active" : ""}"
-              href="${escapeHtml(href)}"
-              role="menuitem"
-              ${isActive ? 'aria-current="page"' : ""}
-            >
-              <span class="page-nav-item-main">
-                ${iconHtml}
-                <span>${escapeHtml(label)}</span>
-              </span>
-              ${
-                isActive
-                  ? '<svg class="page-nav-check" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>'
-                  : ""
-              }
-            </a>
-          `;
-        })
-        .join("")}
-    </div>
-  `;
-
-  const trigger = nav.querySelector(".page-nav-trigger");
-  const menu = nav.querySelector(".page-nav-menu");
-
-  const setOpen = (open) => {
-    menu.hidden = !open;
-    trigger.setAttribute("aria-expanded", String(open));
-    nav.classList.toggle("is-open", open);
-  };
-
-  trigger.addEventListener("click", (e) => {
-    e.stopPropagation();
-    setOpen(menu.hidden);
-  });
-
-  document.addEventListener("click", (e) => {
-    if (!nav.contains(e.target)) {
-      setOpen(false);
-    }
-  });
-
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !menu.hidden) {
-      setOpen(false);
-      trigger.focus();
-    }
-  });
+  if (typeof renderFn === "function") {
+    renderFn(bodyEl);
+  } else if (typeof renderFn === "string") {
+    bodyEl.innerHTML = renderFn;
+  }
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", () => {
-    initPageNavDropdown();
-    initProfileWidget();
-  });
-} else {
-  initPageNavDropdown();
-  initProfileWidget();
+function closeSheet() {
+  const backdrop = document.getElementById("sheet-backdrop");
+  const bodyEl = document.getElementById("sheet-body");
+  if (!backdrop) return;
+  backdrop.hidden = true;
+  if (bodyEl) bodyEl.innerHTML = "";
+  document.body.style.overflow = "";
 }
+
+/* Central App Store */
+const AppStore = {
+  route: "home",
+  selectedMonth: getCurrentMonthKey(),
+  walletTab: "assets",
+  txData: null,
+  assetsData: null,
+  debtsData: null,
+  fixedData: null,
+  wishlistData: null,
+  profile: { name: "", updated_at: "" },
+  monthlyBudget: Number(localStorage.getItem("monthly_budget") || 0),
+
+  async loadCore() {
+    const [txData, profile] = await Promise.all([
+      apiFetch("/api/transactions"),
+      apiFetch("/api/profile").catch(() => ({ name: "" })),
+    ]);
+    this.txData = txData;
+    this.profile = profile || { name: "" };
+    return txData;
+  },
+
+  async refreshTransactions() {
+    this.txData = await apiFetch("/api/transactions");
+    return this.txData;
+  },
+
+  async loadAssets() {
+    this.assetsData = await apiFetch("/api/assets");
+    return this.assetsData;
+  },
+
+  async loadDebts() {
+    this.debtsData = await apiFetch("/api/debts");
+    return this.debtsData;
+  },
+
+  async loadFixed(monthKey = this.selectedMonth) {
+    const mk = monthKey === "all" ? getCurrentMonthKey() : monthKey;
+    this.fixedData = await apiFetch(`/api/fixed?month=${encodeURIComponent(mk)}`);
+    return this.fixedData;
+  },
+
+  async loadWishlist() {
+    this.wishlistData = await apiFetch("/api/wishlist");
+    return this.wishlistData;
+  },
+
+  getAccountName(accountId) {
+    if (!accountId) return "";
+    if (accountId === "cash") return "Cash";
+    const banks = (this.txData && this.txData.bank_accounts) || [];
+    const found = banks.find((b) => String(b.id) === String(accountId));
+    return found ? found.name : "Bank";
+  },
+};
