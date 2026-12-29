@@ -184,11 +184,11 @@ function renderHomeView(container) {
         catItems.length
           ? `
             <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
-              <div class="donut-svg-box" style="width:130px;height:130px;flex-shrink:0;">
-                ${buildDonutSvg(catItems, expenses, 130, 16)}
+              <div class="donut-svg-box" style="width:148px;height:148px;flex-shrink:0;">
+                ${buildDonutSvg(catItems, expenses, 148, 15)}
                 <div class="donut-center">
                   <span class="donut-center-label">Spent</span>
-                  <span class="donut-center-value tabular" style="font-size:0.95rem;">${formatCurrency(expenses)}</span>
+                  <span class="donut-center-value tabular" style="font-size:0.86rem;">${formatCurrency(expenses)}</span>
                 </div>
               </div>
               <div style="flex:1;min-width:160px;display:flex;flex-direction:column;gap:8px;">

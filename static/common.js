@@ -294,6 +294,7 @@ function showToast(message, isError = false, action = null) {
 
 /* Bottom Sheet Controller */
 function openSheet(title, renderFn) {
+  hideToast();
   const backdrop = document.getElementById("sheet-backdrop");
   const titleEl = document.getElementById("sheet-title");
   const bodyEl = document.getElementById("sheet-body");

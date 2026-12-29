@@ -18,6 +18,10 @@ async function renderWalletView(container) {
   container.querySelectorAll("[data-wtab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       AppStore.walletTab = btn.getAttribute("data-wtab");
+      const desiredHash = `#${AppStore.walletTab}`;
+      if (window.location.hash !== desiredHash) {
+        history.replaceState(null, "", desiredHash);
+      }
       renderWalletView(container);
     });
   });
@@ -330,9 +334,25 @@ function openDebtSheet(existing = null) {
       </form>
     `;
     const dueEl = body.querySelector("#df-due");
+    const roiEl = body.querySelector("#df-roi");
+    const monthsEl = body.querySelector("#df-months");
     const emiEl = body.querySelector("#df-emi");
     attachIndianCommaFormatter(dueEl);
     attachIndianCommaFormatter(emiEl);
+
+    let emiManuallyEdited = false;
+    emiEl.addEventListener("input", () => {
+      emiManuallyEdited = emiEl.value.trim().length > 0;
+    });
+    const clearStaleEmi = () => {
+      if (isEdit && !emiManuallyEdited && emiEl.value.trim()) {
+        emiEl.value = "";
+        emiEl.placeholder = "Auto (recalculated)";
+      }
+    };
+    dueEl.addEventListener("input", clearStaleEmi);
+    roiEl.addEventListener("input", clearStaleEmi);
+    monthsEl.addEventListener("input", clearStaleEmi);
 
     body.querySelector("#debt-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -629,13 +649,16 @@ async function renderWishlistTab(subview) {
           ${purchased
             .map(
               (item) => `
-            <div class="entity-card" style="opacity:0.75;">
+            <div class="entity-card" style="opacity:0.85;">
               <div class="entity-top">
                 <div>
                   <div class="entity-title">${escapeHtml(item.name)} <span class="badge badge-income">Bought</span></div>
                   <div class="entity-sub">${escapeHtml(item.purchased_at || "")}</div>
                 </div>
                 <div class="entity-amount tabular">${formatCurrency(item.estimated_amount)}</div>
+              </div>
+              <div class="entity-actions">
+                <button type="button" class="btn btn-danger btn-sm" data-del-wish="${escapeHtml(item.id)}">Delete</button>
               </div>
             </div>
           `
@@ -651,6 +674,9 @@ async function renderWishlistTab(subview) {
   subview.querySelectorAll("[data-buy-wish]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-buy-wish");
+      const origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Logging…";
       try {
         await apiFetch(`/api/wishlist/purchase/${encodeURIComponent(id)}`, {
           method: "POST",
@@ -660,21 +686,27 @@ async function renderWishlistTab(subview) {
         renderWalletView(document.getElementById("app-view"));
         showToast("Purchased & logged as expense!");
       } catch (err) {
+        btn.disabled = false;
+        btn.textContent = origText;
         showToast(err.message, true);
       }
     });
   });
 
   subview.querySelectorAll("[data-del-wish]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", () => {
       const id = btn.getAttribute("data-del-wish");
-      try {
-        await apiFetch(`/api/wishlist/${encodeURIComponent(id)}`, { method: "DELETE" });
-        renderWalletView(document.getElementById("app-view"));
-        showToast("Wishlist item removed");
-      } catch (err) {
-        showToast(err.message, true);
-      }
+      const item = items.find((x) => String(x.id) === String(id));
+      openConfirmSheet(
+        "Delete Wishlist Item?",
+        `Remove "${item?.name || "this item"}" from your wishlist?`,
+        "Delete",
+        async () => {
+          await apiFetch(`/api/wishlist/${encodeURIComponent(id)}`, { method: "DELETE" });
+          renderWalletView(document.getElementById("app-view"));
+          showToast("Wishlist item removed");
+        }
+      );
     });
   });
 }
