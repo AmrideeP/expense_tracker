@@ -1,0 +1,733 @@
+/* Wallet Hub View: Assets, Debt, Fixed Bills, Wishlist */
+
+async function renderWalletView(container) {
+  const tab = AppStore.walletTab || "assets";
+
+  container.innerHTML = `
+    <div class="segmented" role="tablist" aria-label="Wallet sections">
+      <button type="button" class="segmented-btn ${tab === "assets" ? "active" : ""}" data-wtab="assets">Assets</button>
+      <button type="button" class="segmented-btn ${tab === "debt" ? "active" : ""}" data-wtab="debt">Debt</button>
+      <button type="button" class="segmented-btn ${tab === "fixed" ? "active" : ""}" data-wtab="fixed">Fixed</button>
+      <button type="button" class="segmented-btn ${tab === "wishlist" ? "active" : ""}" data-wtab="wishlist">Wishlist</button>
+    </div>
+    <div id="wallet-subview" class="form-stack" style="gap:14px;">
+      <div class="loading-state" style="padding:36px 0;"><div class="spinner"></div></div>
+    </div>
+  `;
+
+  container.querySelectorAll("[data-wtab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      AppStore.walletTab = btn.getAttribute("data-wtab");
+      renderWalletView(container);
+    });
+  });
+
+  const subview = container.querySelector("#wallet-subview");
+  try {
+    if (tab === "assets") await renderAssetsTab(subview);
+    else if (tab === "debt") await renderDebtTab(subview);
+    else if (tab === "fixed") await renderFixedTab(subview);
+    else if (tab === "wishlist") await renderWishlistTab(subview);
+  } catch (err) {
+    subview.innerHTML = `<div class="card empty-state"><p>${escapeHtml(err.message)}</p></div>`;
+  }
+}
+
+/* ==================== ASSETS TAB ==================== */
+async function renderAssetsTab(subview) {
+  const [data, debtsData] = await Promise.all([
+    AppStore.loadAssets(),
+    AppStore.debtsData ? Promise.resolve(AppStore.debtsData) : AppStore.loadDebts(),
+  ]);
+
+  const banks = data.bank_accounts || [];
+  const investments = data.investments || [];
+  const items = [...banks, ...investments];
+  const totalAssets = Number(data.total_assets ?? 0);
+  const totalDebt = Number(data.total_debt ?? debtsData.total_due ?? 0);
+  const netWorth = Number(data.net_worth ?? roundMoney(totalAssets - totalDebt));
+
+  subview.innerHTML = `
+    <section class="hero-card">
+      <div class="hero-label">Net Worth (Assets − Debt)</div>
+      <div class="hero-balance tabular">${formatCurrency(netWorth)}</div>
+      <div class="hero-stats">
+        <div class="hero-stat-pill">
+          <div class="hero-stat-label">Total Assets</div>
+          <div class="hero-stat-value tabular">${formatCurrency(totalAssets)}</div>
+        </div>
+        <div class="hero-stat-pill">
+          <div class="hero-stat-label">Total Debt</div>
+          <div class="hero-stat-value tabular">${formatCurrency(totalDebt)}</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="section-header" style="margin-bottom:0;">
+      <h2 class="section-title">Bank Accounts</h2>
+      <button type="button" class="btn btn-primary btn-sm" id="add-bank-btn">+ Add Bank</button>
+    </div>
+    ${
+      banks.length
+        ? banks.map((b) => renderAssetCard(b)).join("")
+        : `<div class="card empty-state" style="padding:20px;"><p style="margin:0;">No bank accounts added yet.</p></div>`
+    }
+
+    <div class="section-header" style="margin-bottom:0;margin-top:6px;">
+      <h2 class="section-title">Investments & Other Assets</h2>
+      <button type="button" class="btn btn-secondary btn-sm" id="add-inv-btn">+ Add Asset</button>
+    </div>
+    ${
+      investments.length
+        ? investments.map((a) => renderAssetCard(a)).join("")
+        : `<div class="card empty-state" style="padding:20px;"><p style="margin:0;">No investments or assets added yet.</p></div>`
+    }
+  `;
+
+  subview.querySelector("#add-bank-btn")?.addEventListener("click", () => openAssetSheet("bank"));
+  subview.querySelector("#add-inv-btn")?.addEventListener("click", () => openAssetSheet("asset"));
+
+  subview.querySelectorAll("[data-edit-asset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-edit-asset");
+      const item = items.find((x) => String(x.id) === String(id));
+      if (item) openAssetSheet(item.section, item);
+    });
+  });
+
+  subview.querySelectorAll("[data-del-asset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-del-asset");
+      const item = items.find((x) => String(x.id) === String(id));
+      openConfirmSheet("Delete Asset?", `Remove "${item?.name || "this item"}"?`, "Delete", async () => {
+        await apiFetch(`/api/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
+        await AppStore.refreshTransactions();
+        renderWalletView(document.getElementById("app-view"));
+        showToast("Asset deleted");
+      });
+    });
+  });
+}
+
+function renderAssetCard(item) {
+  const isBank = item.section === "bank";
+  return `
+    <div class="entity-card">
+      <div class="entity-top">
+        <div>
+          <div class="entity-title">
+            ${escapeHtml(item.name)}
+            ${item.is_default ? `<span class="badge badge-primary" style="margin-left:6px;">Default</span>` : ""}
+          </div>
+          <div class="entity-sub">
+            ${escapeHtml(item.category)}${item.institution ? ` · ${escapeHtml(item.institution)}` : ""}
+          </div>
+        </div>
+        <div class="entity-amount tabular">${formatCurrency(item.amount)}</div>
+      </div>
+      ${item.notes ? `<div class="entity-sub">${escapeHtml(item.notes)}</div>` : ""}
+      <div class="entity-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-edit-asset="${escapeHtml(item.id)}">Edit</button>
+        <button type="button" class="btn btn-danger btn-sm" data-del-asset="${escapeHtml(item.id)}">Delete</button>
+      </div>
+    </div>
+  `;
+}
+
+function openAssetSheet(section, existing = null) {
+  const isEdit = Boolean(existing);
+  const isBank = section === "bank";
+  const cats = isBank
+    ? ["Savings", "Salary", "Current", "Credit Card", "Wallet"]
+    : ["Fixed Deposit", "Mutual Funds", "Stocks", "Gold", "PPF/EPF", "Real Estate", "Crypto", "Other"];
+
+  openSheet(`${isEdit ? "Edit" : "Add"} ${isBank ? "Bank Account" : "Asset"}`, (body) => {
+    body.innerHTML = `
+      <form id="asset-form" class="form-stack">
+        <div>
+          <label class="field-label" for="af-name">${isBank ? "Account Name" : "Asset Name"}</label>
+          <input class="input" id="af-name" required value="${escapeHtml(existing?.name || "")}" placeholder="${isBank ? "e.g. HDFC Savings" : "e.g. Nifty 50 Index"}" />
+        </div>
+        <div>
+          <label class="field-label" for="af-cat">Category</label>
+          <select class="select" id="af-cat">
+            ${cats.map((c) => `<option value="${c}" ${existing?.category === c ? "selected" : ""}>${c}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="af-amount">${isBank ? "Current Balance (₹)" : "Current Value (₹)"}</label>
+          <input class="input tabular" id="af-amount" required inputmode="decimal" value="${existing ? formatIndianInput(String(existing.amount)) : ""}" placeholder="0.00" />
+        </div>
+        <div>
+          <label class="field-label" for="af-inst">${isBank ? "Bank / Institution" : "Platform / Custodian"}</label>
+          <input class="input" id="af-inst" value="${escapeHtml(existing?.institution || "")}" placeholder="Optional" />
+        </div>
+        ${
+          isBank
+            ? `<label style="display:flex;align-items:center;gap:10px;font-size:0.9rem;font-weight:600;cursor:pointer;">
+                <input type="checkbox" id="af-default" ${existing?.is_default ? "checked" : ""} style="width:18px;height:18px;" />
+                Set as default bank for transactions
+              </label>`
+            : ""
+        }
+        <div>
+          <label class="field-label" for="af-notes">Notes</label>
+          <input class="input" id="af-notes" value="${escapeHtml(existing?.notes || "")}" placeholder="Optional" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">${isEdit ? "Save Changes" : "Save"}</button>
+      </form>
+    `;
+
+    const amtEl = body.querySelector("#af-amount");
+    attachIndianCommaFormatter(amtEl);
+
+    body.querySelector("#asset-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const amount = parseIndianNumber(amtEl.value);
+      if (!Number.isFinite(amount)) {
+        showToast("Please enter a valid amount", true);
+        return;
+      }
+      const payload = {
+        section,
+        name: body.querySelector("#af-name").value.trim(),
+        category: body.querySelector("#af-cat").value,
+        amount,
+        institution: body.querySelector("#af-inst").value.trim(),
+        notes: body.querySelector("#af-notes").value.trim(),
+        is_default: isBank ? Boolean(body.querySelector("#af-default")?.checked) : false,
+      };
+      try {
+        const url = isEdit ? `/api/assets/update/${encodeURIComponent(existing.id)}` : "/api/assets";
+        await apiFetch(url, { method: "POST", body: JSON.stringify(payload) });
+        closeSheet();
+        await AppStore.refreshTransactions();
+        renderWalletView(document.getElementById("app-view"));
+        showToast(isEdit ? "Asset updated" : "Asset added");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
+
+/* ==================== DEBT TAB ==================== */
+async function renderDebtTab(subview) {
+  const data = await AppStore.loadDebts();
+  const debts = data.debts || [];
+  const totalDue = Number(data.total_due || 0);
+  const totalEmi = Number(data.total_emi || 0);
+
+  subview.innerHTML = `
+    <section class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div>
+        <div class="field-label" style="margin-bottom:2px;">Total Debt Due</div>
+        <div class="tabular" style="font-size:1.3rem;font-weight:800;color:var(--expense);">${formatCurrency(totalDue)}</div>
+      </div>
+      <div>
+        <div class="field-label" style="margin-bottom:2px;">Monthly EMI</div>
+        <div class="tabular" style="font-size:1.3rem;font-weight:800;">${formatCurrency(totalEmi)}</div>
+      </div>
+    </section>
+
+    <div class="section-header" style="margin-bottom:0;">
+      <h2 class="section-title">Loans (${debts.length})</h2>
+      <button type="button" class="btn btn-primary btn-sm" id="add-debt-btn">+ Add Loan</button>
+    </div>
+
+    ${
+      debts.length
+        ? debts
+            .map(
+              (d) => `
+          <div class="entity-card">
+            <div class="entity-top">
+              <div>
+                <div class="entity-title">${escapeHtml(d.name)}</div>
+                <div class="entity-sub">${escapeHtml(d.lender || "Loan")} · ${d.roi}% ROI · ${d.remaining_months} mos left</div>
+              </div>
+              <div class="entity-amount tabular" style="color:var(--expense);">${formatCurrency(d.total_due)}</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <span class="badge">EMI: ${formatCurrency(d.emi_amount)}</span>
+              <span class="badge">Interest/mo: ${formatCurrency(d.monthly_interest)}</span>
+              ${d.emi_warning ? `<span class="badge badge-warning">EMI ≤ Interest</span>` : ""}
+            </div>
+            <div class="entity-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-pay-debt="${escapeHtml(d.id)}">+ Record Payment</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-edit-debt="${escapeHtml(d.id)}">Edit</button>
+              <button type="button" class="btn btn-danger btn-sm" data-del-debt="${escapeHtml(d.id)}">Delete</button>
+            </div>
+          </div>
+        `
+            )
+            .join("")
+        : `<div class="card empty-state"><div class="empty-state-emoji">🎉</div><p>No active loans tracked.</p></div>`
+    }
+  `;
+
+  subview.querySelector("#add-debt-btn")?.addEventListener("click", () => openDebtSheet());
+  subview.querySelectorAll("[data-edit-debt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = debts.find((x) => String(x.id) === btn.getAttribute("data-edit-debt"));
+      if (d) openDebtSheet(d);
+    });
+  });
+  subview.querySelectorAll("[data-pay-debt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = debts.find((x) => String(x.id) === btn.getAttribute("data-pay-debt"));
+      if (d) openDebtPaymentSheet(d);
+    });
+  });
+  subview.querySelectorAll("[data-del-debt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-del-debt");
+      const d = debts.find((x) => String(x.id) === id);
+      openConfirmSheet("Delete Loan?", `Remove "${d?.name || "loan"}"?`, "Delete", async () => {
+        await apiFetch(`/api/debts/${encodeURIComponent(id)}`, { method: "DELETE" });
+        await AppStore.refreshTransactions();
+        renderWalletView(document.getElementById("app-view"));
+        showToast("Loan deleted");
+      });
+    });
+  });
+}
+
+function openDebtSheet(existing = null) {
+  const isEdit = Boolean(existing);
+  openSheet(isEdit ? "Edit Loan" : "Add Loan", (body) => {
+    body.innerHTML = `
+      <form id="debt-form" class="form-stack">
+        <div>
+          <label class="field-label" for="df-name">Loan Name</label>
+          <input class="input" id="df-name" required value="${escapeHtml(existing?.name || "")}" placeholder="e.g. Home Loan" />
+        </div>
+        <div>
+          <label class="field-label" for="df-lender">Lender</label>
+          <input class="input" id="df-lender" value="${escapeHtml(existing?.lender || "")}" placeholder="e.g. SBI" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label" for="df-due">Amount Due (₹)</label>
+            <input class="input tabular" id="df-due" required inputmode="decimal" value="${existing ? formatIndianInput(String(existing.total_due)) : ""}" />
+          </div>
+          <div>
+            <label class="field-label" for="df-roi">ROI (% p.a.)</label>
+            <input class="input tabular" id="df-roi" type="number" step="0.01" min="0" max="100" required value="${existing ? existing.roi : "8.5"}" />
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label" for="df-months">Months Left</label>
+            <input class="input tabular" id="df-months" type="number" min="1" value="${existing ? existing.remaining_months : "60"}" />
+          </div>
+          <div>
+            <label class="field-label" for="df-emi">EMI (₹, optional)</label>
+            <input class="input tabular" id="df-emi" inputmode="decimal" value="${existing ? formatIndianInput(String(existing.emi_amount)) : ""}" placeholder="Auto" />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">${isEdit ? "Save Loan" : "Add Loan"}</button>
+      </form>
+    `;
+    const dueEl = body.querySelector("#df-due");
+    const emiEl = body.querySelector("#df-emi");
+    attachIndianCommaFormatter(dueEl);
+    attachIndianCommaFormatter(emiEl);
+
+    body.querySelector("#debt-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const total_due = parseIndianNumber(dueEl.value);
+      const emiVal = emiEl.value.trim() ? parseIndianNumber(emiEl.value) : "";
+      if (!Number.isFinite(total_due) || total_due <= 0) {
+        showToast("Enter a valid amount due", true);
+        return;
+      }
+      const payload = {
+        name: body.querySelector("#df-name").value.trim(),
+        lender: body.querySelector("#df-lender").value.trim(),
+        total_due,
+        roi: Number(body.querySelector("#df-roi").value),
+        remaining_months: body.querySelector("#df-months").value.trim(),
+        emi_amount: emiVal,
+      };
+      try {
+        const url = isEdit ? `/api/debts/update/${encodeURIComponent(existing.id)}` : "/api/debts";
+        await apiFetch(url, { method: "POST", body: JSON.stringify(payload) });
+        closeSheet();
+        renderWalletView(document.getElementById("app-view"));
+        showToast(isEdit ? "Loan updated" : "Loan added");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
+
+function openDebtPaymentSheet(debt) {
+  openSheet(`Pay ${debt.name}`, (body) => {
+    body.innerHTML = `
+      <form id="debt-pay-form" class="form-stack">
+        <div class="entity-sub">Remaining balance: <strong class="tabular">${formatCurrency(debt.total_due)}</strong></div>
+        <div>
+          <label class="field-label" for="dp-amount">Payment Amount (₹)</label>
+          <input class="input tabular" id="dp-amount" required inputmode="decimal" value="${formatIndianInput(String(debt.emi_amount || ""))}" />
+        </div>
+        <div>
+          <label class="field-label" for="dp-date">Date</label>
+          <input class="input" id="dp-date" type="date" required value="${getLocalTodayIso()}" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Record Payment & Log Expense</button>
+      </form>
+    `;
+    const amtEl = body.querySelector("#dp-amount");
+    attachIndianCommaFormatter(amtEl);
+
+    body.querySelector("#debt-pay-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const amount = parseIndianNumber(amtEl.value);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        showToast("Enter a valid payment amount", true);
+        return;
+      }
+      try {
+        await apiFetch(`/api/debts/payments/${encodeURIComponent(debt.id)}`, {
+          method: "POST",
+          body: JSON.stringify({
+            amount,
+            date: body.querySelector("#dp-date").value,
+          }),
+        });
+        closeSheet();
+        await AppStore.refreshTransactions();
+        renderWalletView(document.getElementById("app-view"));
+        showToast("Loan payment recorded");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
+
+/* ==================== FIXED EXPENSES TAB ==================== */
+async function renderFixedTab(subview) {
+  const mk = AppStore.selectedMonth === "all" ? getCurrentMonthKey() : AppStore.selectedMonth;
+  const data = await AppStore.loadFixed(mk);
+  const items = data.items || [];
+  const totalFixed = Number(data.total_monthly || 0);
+  const paidTotal = Number(data.completed_total || 0);
+
+  subview.innerHTML = `
+    <div class="month-switcher">
+      <button type="button" class="month-arrow" id="fix-prev-month">‹</button>
+      <span class="month-label-btn">${escapeHtml(formatMonthLabel(mk))}</span>
+      <button type="button" class="month-arrow" id="fix-next-month">›</button>
+    </div>
+
+    <section class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div>
+        <div class="field-label" style="margin-bottom:2px;">Monthly Bills</div>
+        <div class="tabular" style="font-size:1.25rem;font-weight:800;">${formatCurrency(totalFixed)}</div>
+      </div>
+      <div>
+        <div class="field-label" style="margin-bottom:2px;">Paid This Month</div>
+        <div class="tabular" style="font-size:1.25rem;font-weight:800;color:var(--income);">${formatCurrency(paidTotal)}</div>
+      </div>
+    </section>
+
+    <div class="section-header" style="margin-bottom:0;">
+      <h2 class="section-title">Recurring Bills (${items.length})</h2>
+      <button type="button" class="btn btn-primary btn-sm" id="add-fixed-btn">+ Add Bill</button>
+    </div>
+
+    ${
+      items.length
+        ? items
+            .map((item) => {
+              const isDone = Boolean(item.completed);
+              return `
+                <div class="entity-card">
+                  <div class="entity-top">
+                    <div>
+                      <div class="entity-title">
+                        ${escapeHtml(item.name)}
+                        ${isDone ? `<span class="badge badge-income" style="margin-left:6px;">Paid</span>` : `<span class="badge badge-warning" style="margin-left:6px;">Due ${item.due_day}th</span>`}
+                      </div>
+                      <div class="entity-sub">${escapeHtml(item.category)}${item.account_id ? ` · ${escapeHtml(AppStore.getAccountName(item.account_id))}` : ""}</div>
+                    </div>
+                    <div class="entity-amount tabular">${formatCurrency(item.amount)}</div>
+                  </div>
+                  <div class="entity-actions">
+                    <button type="button" class="btn ${isDone ? "btn-secondary" : "btn-primary"} btn-sm" data-toggle-fixed="${escapeHtml(item.id)}" data-done="${isDone ? "1" : "0"}">
+                      ${isDone ? "Undo Paid" : "✓ Mark Paid"}
+                    </button>
+                    <button type="button" class="btn btn-danger btn-sm" data-del-fixed="${escapeHtml(item.id)}">Delete</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")
+        : `<div class="card empty-state"><div class="empty-state-emoji">📅</div><p>No recurring bills added yet.</p></div>`
+    }
+  `;
+
+  subview.querySelector("#fix-prev-month")?.addEventListener("click", () => {
+    AppStore.selectedMonth = shiftMonthKey(mk, -1);
+    renderWalletView(document.getElementById("app-view"));
+  });
+  subview.querySelector("#fix-next-month")?.addEventListener("click", () => {
+    AppStore.selectedMonth = shiftMonthKey(mk, 1);
+    renderWalletView(document.getElementById("app-view"));
+  });
+  subview.querySelector("#add-fixed-btn")?.addEventListener("click", () => openFixedSheet(mk));
+
+  subview.querySelectorAll("[data-toggle-fixed]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-toggle-fixed");
+      const isDone = btn.getAttribute("data-done") === "1";
+      try {
+        const endpoint = isDone
+          ? `/api/fixed/uncomplete/${encodeURIComponent(id)}`
+          : `/api/fixed/complete/${encodeURIComponent(id)}`;
+        await apiFetch(endpoint, {
+          method: "POST",
+          body: JSON.stringify({ month: mk, date: getLocalTodayIso() }),
+        });
+        await AppStore.refreshTransactions();
+        renderWalletView(document.getElementById("app-view"));
+        showToast(isDone ? "Bill marked unpaid" : "Bill marked paid & logged");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
+  subview.querySelectorAll("[data-del-fixed]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-del-fixed");
+      openConfirmSheet("Delete Fixed Bill?", "Remove this recurring bill template?", "Delete", async () => {
+        await apiFetch(`/api/fixed/${encodeURIComponent(id)}?month=${encodeURIComponent(mk)}`, {
+          method: "DELETE",
+        });
+        renderWalletView(document.getElementById("app-view"));
+        showToast("Fixed bill deleted");
+      });
+    });
+  });
+}
+
+function openFixedSheet(monthKey) {
+  const banks = (AppStore.txData && AppStore.txData.bank_accounts) || [];
+  openSheet("Add Recurring Bill", (body) => {
+    body.innerHTML = `
+      <form id="fixed-form" class="form-stack">
+        <div>
+          <label class="field-label" for="ff-name">Bill Name</label>
+          <input class="input" id="ff-name" required placeholder="e.g. House Rent, Broadband" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label" for="ff-amount">Amount (₹)</label>
+            <input class="input tabular" id="ff-amount" required inputmode="decimal" placeholder="0.00" />
+          </div>
+          <div>
+            <label class="field-label" for="ff-due">Due Day (1-31)</label>
+            <input class="input tabular" id="ff-due" type="number" min="1" max="31" value="5" />
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="ff-cat">Category</label>
+          <input class="input" id="ff-cat" value="Bills" />
+        </div>
+        <div>
+          <label class="field-label" for="ff-acct">Account</label>
+          <select class="select" id="ff-acct">
+            <option value="">Default Account</option>
+            <option value="cash">Cash</option>
+            ${banks.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join("")}
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Save Bill</button>
+      </form>
+    `;
+    const amtEl = body.querySelector("#ff-amount");
+    attachIndianCommaFormatter(amtEl);
+
+    body.querySelector("#fixed-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const amount = parseIndianNumber(amtEl.value);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        showToast("Enter a valid amount", true);
+        return;
+      }
+      try {
+        await apiFetch("/api/fixed", {
+          method: "POST",
+          body: JSON.stringify({
+            name: body.querySelector("#ff-name").value.trim(),
+            amount,
+            due_day: body.querySelector("#ff-due").value,
+            category: body.querySelector("#ff-cat").value.trim() || "Bills",
+            account_id: body.querySelector("#ff-acct").value,
+            month: monthKey,
+          }),
+        });
+        closeSheet();
+        renderWalletView(document.getElementById("app-view"));
+        showToast("Fixed bill added");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
+
+/* ==================== WISHLIST TAB ==================== */
+async function renderWishlistTab(subview) {
+  const data = await AppStore.loadWishlist();
+  const items = data.items || [];
+  const pending = items.filter((i) => !i.purchased);
+  const purchased = items.filter((i) => i.purchased);
+  const totalPending = roundMoney(pending.reduce((s, i) => s + Number(i.estimated_amount), 0));
+
+  subview.innerHTML = `
+    <section class="card" style="display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <div class="field-label" style="margin-bottom:2px;">Planned Wishlist</div>
+        <div class="tabular" style="font-size:1.3rem;font-weight:800;">${formatCurrency(totalPending)}</div>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" id="add-wish-btn">+ Add Item</button>
+    </section>
+
+    ${
+      pending.length
+        ? pending
+            .map(
+              (item) => `
+          <div class="entity-card">
+            <div class="entity-top">
+              <div>
+                <div class="entity-title">${escapeHtml(item.name)}</div>
+                <div class="entity-sub">${escapeHtml(item.category)}${item.notes ? ` · ${escapeHtml(item.notes)}` : ""}</div>
+              </div>
+              <div class="entity-amount tabular">${formatCurrency(item.estimated_amount)}</div>
+            </div>
+            <div class="entity-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-buy-wish="${escapeHtml(item.id)}">✓ Buy & Log Expense</button>
+              <button type="button" class="btn btn-danger btn-sm" data-del-wish="${escapeHtml(item.id)}">Delete</button>
+            </div>
+          </div>
+        `
+            )
+            .join("")
+        : `<div class="card empty-state"><div class="empty-state-emoji">❤️</div><p>Your wishlist is empty.</p></div>`
+    }
+
+    ${
+      purchased.length
+        ? `
+          <div class="tx-group-header">Purchased (${purchased.length})</div>
+          ${purchased
+            .map(
+              (item) => `
+            <div class="entity-card" style="opacity:0.75;">
+              <div class="entity-top">
+                <div>
+                  <div class="entity-title">${escapeHtml(item.name)} <span class="badge badge-income">Bought</span></div>
+                  <div class="entity-sub">${escapeHtml(item.purchased_at || "")}</div>
+                </div>
+                <div class="entity-amount tabular">${formatCurrency(item.estimated_amount)}</div>
+              </div>
+            </div>
+          `
+            )
+            .join("")}
+        `
+        : ""
+    }
+  `;
+
+  subview.querySelector("#add-wish-btn")?.addEventListener("click", openWishlistSheet);
+
+  subview.querySelectorAll("[data-buy-wish]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-buy-wish");
+      try {
+        await apiFetch(`/api/wishlist/purchase/${encodeURIComponent(id)}`, {
+          method: "POST",
+          body: JSON.stringify({ date: getLocalTodayIso() }),
+        });
+        await AppStore.refreshTransactions();
+        renderWalletView(document.getElementById("app-view"));
+        showToast("Purchased & logged as expense!");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
+  subview.querySelectorAll("[data-del-wish]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-del-wish");
+      try {
+        await apiFetch(`/api/wishlist/${encodeURIComponent(id)}`, { method: "DELETE" });
+        renderWalletView(document.getElementById("app-view"));
+        showToast("Wishlist item removed");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
+
+function openWishlistSheet() {
+  openSheet("Add Wishlist Item", (body) => {
+    body.innerHTML = `
+      <form id="wish-form" class="form-stack">
+        <div>
+          <label class="field-label" for="wf-name">Item Name</label>
+          <input class="input" id="wf-name" required placeholder="e.g. Noise Cancelling Headphones" />
+        </div>
+        <div>
+          <label class="field-label" for="wf-amount">Estimated Price (₹)</label>
+          <input class="input tabular" id="wf-amount" required inputmode="decimal" placeholder="0.00" />
+        </div>
+        <div>
+          <label class="field-label" for="wf-cat">Category</label>
+          <input class="input" id="wf-cat" value="Shopping" />
+        </div>
+        <div>
+          <label class="field-label" for="wf-notes">Notes</label>
+          <input class="input" id="wf-notes" placeholder="Optional" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Add to Wishlist</button>
+      </form>
+    `;
+    const amtEl = body.querySelector("#wf-amount");
+    attachIndianCommaFormatter(amtEl);
+
+    body.querySelector("#wish-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const estimated_amount = parseIndianNumber(amtEl.value);
+      if (!Number.isFinite(estimated_amount) || estimated_amount <= 0) {
+        showToast("Enter a valid price", true);
+        return;
+      }
+      try {
+        await apiFetch("/api/wishlist", {
+          method: "POST",
+          body: JSON.stringify({
+            name: body.querySelector("#wf-name").value.trim(),
+            estimated_amount,
+            category: body.querySelector("#wf-cat").value.trim() || "Shopping",
+            notes: body.querySelector("#wf-notes").value.trim(),
+          }),
+        });
+        closeSheet();
+        renderWalletView(document.getElementById("app-view"));
+        showToast("Added to wishlist");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+}
