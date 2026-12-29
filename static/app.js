@@ -34,13 +34,11 @@ function setSpace(space) {
   AppStore.activeSpace = next;
   localStorage.setItem("active_space", next);
   syncSpaceUi();
-  if (next === "joint" && (AppStore.route === "activity" || AppStore.route === "wallet")) {
-    AppStore.route = "home";
-    document.querySelectorAll(".nav-item[data-route]").forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-route") === "home");
-    });
-  }
-  renderCurrentRoute();
+  const nextRoute =
+    next === "joint" && (AppStore.route === "activity" || AppStore.route === "wallet")
+      ? "home"
+      : AppStore.route;
+  navigateTo(nextRoute, true);
 }
 
 function updateHeader() {
