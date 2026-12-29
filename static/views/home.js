@@ -43,7 +43,7 @@ function buildDonutSvg(items, total, size = 140, strokeWidth = 18) {
   `;
 }
 
-function renderTransactionRow(tx, showDelete = false) {
+function renderTransactionRow(tx, showActions = false) {
   const meta = getCategoryMeta(tx.category, tx.type);
   const sign = tx.type === "income" ? "+" : tx.type === "expense" ? "-" : "";
   const acctName = AppStore.getAccountName(tx.account_id);
@@ -61,13 +61,21 @@ function renderTransactionRow(tx, showDelete = false) {
       <div class="tx-item-right">
         <div class="tx-amount tabular ${escapeHtml(tx.type)}">${sign}${formatCurrency(tx.amount)}</div>
         ${
-          showDelete
-            ? `<button type="button" class="tx-delete-btn" data-delete-tx="${escapeHtml(tx.id)}" aria-label="Delete transaction" title="Delete">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-                </svg>
-              </button>`
+          showActions
+            ? `<div class="tx-row-actions">
+                <button type="button" class="tx-action-btn" data-edit-tx="${escapeHtml(tx.id)}" aria-label="Edit transaction" title="Edit">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 20h9"></path>
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                  </svg>
+                </button>
+                <button type="button" class="tx-delete-btn" data-delete-tx="${escapeHtml(tx.id)}" aria-label="Delete transaction" title="Delete">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                  </svg>
+                </button>
+              </div>`
             : ""
         }
       </div>
@@ -256,6 +264,15 @@ function renderHomeView(container) {
 
   container.querySelector("#home-to-stats")?.addEventListener("click", () => navigateTo("stats"));
   container.querySelector("#home-see-all")?.addEventListener("click", () => navigateTo("activity"));
+
+  container.querySelectorAll(".tx-item[data-tx-id]").forEach((row) => {
+    row.style.cursor = "pointer";
+    row.addEventListener("click", () => {
+      const id = row.getAttribute("data-tx-id");
+      const tx = allTx.find((t) => String(t.id) === String(id));
+      if (tx) openAddTransactionSheet(tx.type, tx);
+    });
+  });
 
   container.querySelectorAll("[data-qa]").forEach((btn) => {
     btn.addEventListener("click", () => {

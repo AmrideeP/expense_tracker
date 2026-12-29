@@ -3,8 +3,8 @@
   "private": true,
   "packageManager": "npm@10.9.2",
   "scripts": {
-    "check": "for f in static/*.js static/views/*.js; do node --check \"$f\" || exit 1; done && node -e \"JSON.parse(require('fs').readFileSync('vercel.json','utf8'))\"",
-    "test": "node -e \"const fs=require('fs'),path=require('path');const html=fs.readFileSync('static/index.html','utf8');for(const m of html.matchAll(/(?:src|href)=\\\"\\/([^\\\"#?]+)\\\"/g)){const p=path.join('static',m[1]);if(!fs.existsSync(p)){console.error('Missing asset:',p);process.exit(1);}}console.log('All static assets verified.');\""
+    "check": "for f in static/*.js static/views/*.js tests/*.js; do node --check \"$f\" || exit 1; done && node -e \"JSON.parse(require('fs').readFileSync('vercel.json','utf8'))\"",
+    "test": "node -e \"const fs=require('fs'),path=require('path');const html=fs.readFileSync('static/index.html','utf8');for(const m of html.matchAll(/(?:src|href)=\\\"\\/([^\\\"#?]+)\\\"/g)){const p=path.join('static',m[1]);if(!fs.existsSync(p)){console.error('Missing asset:',p);process.exit(1);}}console.log('All static assets verified.');\" && node --test tests/*.test.js"
   },
   "devDependencies": {
     "turbo": "^2.11.7"

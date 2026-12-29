@@ -5,7 +5,7 @@ const ActivityState = {
   typeFilter: "all", // all | expense | income | withdrawal | deleted
 };
 
-function renderActivityView(container) {
+function getActivityFilteredList() {
   const data = AppStore.txData || { transactions: [], deleted: [] };
   const monthKey = AppStore.selectedMonth;
   const deletedList = data.deleted || [];
@@ -34,9 +34,22 @@ function renderActivityView(container) {
     });
   }
 
-  const sorted = [...listItems].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  return {
+    data,
+    monthKey,
+    deletedList,
+    periodTx,
+    isDeletedTab,
+    sorted: [...listItems].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))),
+  };
+}
 
-  // Group by date
+function renderActivityListOnly(container) {
+  const listSlot = container.querySelector("#act-list-slot");
+  if (!listSlot) return;
+
+  const { data, isDeletedTab, sorted } = getActivityFilteredList();
+
   let listHtml = "";
   if (!sorted.length) {
     listHtml = `
@@ -99,89 +112,22 @@ function renderActivityView(container) {
       .join("");
   }
 
-  container.innerHTML = `
-    <div class="month-switcher">
-      <button type="button" class="month-arrow" id="act-prev-month" aria-label="Previous month">‹</button>
-      <button type="button" class="month-label-btn" id="act-month-label">${escapeHtml(formatMonthLabel(monthKey))}</button>
-      <button type="button" class="month-arrow" id="act-next-month" aria-label="Next month">›</button>
-    </div>
+  listSlot.innerHTML = listHtml;
 
-    <div class="search-box">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="11" cy="11" r="8"></circle>
-        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-      </svg>
-      <input
-        type="search"
-        class="search-input"
-        id="act-search"
-        placeholder="Search description, category, account…"
-        value="${escapeHtml(ActivityState.search)}"
-      />
-    </div>
-
-    <div class="chips-row" role="tablist" aria-label="Filter transactions">
-      <button type="button" class="chip ${ActivityState.typeFilter === "all" ? "active" : ""}" data-filter="all">All</button>
-      <button type="button" class="chip ${ActivityState.typeFilter === "expense" ? "active" : ""}" data-filter="expense">Expenses</button>
-      <button type="button" class="chip ${ActivityState.typeFilter === "income" ? "active" : ""}" data-filter="income">Income</button>
-      <button type="button" class="chip ${ActivityState.typeFilter === "withdrawal" ? "active" : ""}" data-filter="withdrawal">Cash</button>
-      <button type="button" class="chip ${ActivityState.typeFilter === "deleted" ? "active" : ""}" data-filter="deleted">Trash (${deletedList.length})</button>
-    </div>
-
-    ${listHtml}
-
-    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
-      <button type="button" class="btn btn-secondary btn-sm" id="act-export-csv" style="flex:1;">⬇ Export CSV</button>
-      ${
-        monthKey !== "all" && periodTx.length > 0 && !isDeletedTab
-          ? `<button type="button" class="btn btn-danger btn-sm" id="act-delete-month" style="flex:1;">Delete ${escapeHtml(formatMonthLabel(monthKey))}</button>`
-          : ""
-      }
-    </div>
-  `;
-
-  // Wire events
-  container.querySelector("#act-prev-month")?.addEventListener("click", () => {
-    AppStore.selectedMonth =
-      AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, -1);
-    renderCurrentRoute();
-  });
-
-  container.querySelector("#act-next-month")?.addEventListener("click", () => {
-    AppStore.selectedMonth =
-      AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, 1);
-    renderCurrentRoute();
-  });
-
-  container.querySelector("#act-month-label")?.addEventListener("click", () => {
-    AppStore.selectedMonth = AppStore.selectedMonth === "all" ? getCurrentMonthKey() : "all";
-    renderCurrentRoute();
-  });
-
-  const searchInput = container.querySelector("#act-search");
-  searchInput?.addEventListener("input", (e) => {
-    ActivityState.search = e.target.value;
-    const caret = e.target.selectionStart;
-    renderActivityView(container);
-    const nextInput = container.querySelector("#act-search");
-    if (nextInput) {
-      nextInput.focus();
-      if (caret !== null) nextInput.setSelectionRange(caret, caret);
-    }
-  });
-
-  container.querySelectorAll("[data-filter]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      ActivityState.typeFilter = btn.getAttribute("data-filter");
-      renderActivityView(container);
-    });
-  });
-
-  container.querySelector("#act-add-btn")?.addEventListener("click", () => {
+  listSlot.querySelector("#act-add-btn")?.addEventListener("click", () => {
     openAddTransactionSheet("expense");
   });
 
-  container.querySelectorAll("[data-delete-tx]").forEach((btn) => {
+  listSlot.querySelectorAll("[data-edit-tx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const txId = btn.getAttribute("data-edit-tx");
+      const allTx = (AppStore.txData && AppStore.txData.transactions) || [];
+      const tx = allTx.find((t) => String(t.id) === String(txId));
+      if (tx) openAddTransactionSheet(tx.type, tx);
+    });
+  });
+
+  listSlot.querySelectorAll("[data-delete-tx]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const txId = btn.getAttribute("data-delete-tx");
       try {
@@ -207,7 +153,7 @@ function renderActivityView(container) {
     });
   });
 
-  container.querySelectorAll("[data-restore-tx]").forEach((btn) => {
+  listSlot.querySelectorAll("[data-restore-tx]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const txId = btn.getAttribute("data-restore-tx");
       try {
@@ -221,11 +167,12 @@ function renderActivityView(container) {
     });
   });
 
-  container.querySelector("#act-clear-deleted")?.addEventListener("click", async () => {
-    if (!deletedList.length) return;
+  listSlot.querySelector("#act-clear-deleted")?.addEventListener("click", async () => {
+    const deletedCount = ((AppStore.txData && AppStore.txData.deleted) || []).length;
+    if (!deletedCount) return;
     openConfirmSheet(
       "Empty Trash?",
-      `Permanently delete all ${deletedList.length} trashed entries? This cannot be undone.`,
+      `Permanently delete all ${deletedCount} trashed entries? This cannot be undone.`,
       "Empty Trash",
       async () => {
         const res = await apiFetch("/api/deleted", { method: "DELETE" });
@@ -235,10 +182,96 @@ function renderActivityView(container) {
       }
     );
   });
+}
+
+function renderActivityView(container) {
+  const { monthKey, deletedList, periodTx, isDeletedTab } = getActivityFilteredList();
+
+  container.innerHTML = `
+    <div class="month-switcher">
+      <button type="button" class="month-arrow" id="act-prev-month" aria-label="Previous month">‹</button>
+      <button type="button" class="month-label-btn" id="act-month-label">${escapeHtml(formatMonthLabel(monthKey))}</button>
+      <button type="button" class="month-arrow" id="act-next-month" aria-label="Next month">›</button>
+    </div>
+
+    <div class="search-box">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="8"></circle>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      </svg>
+      <input
+        type="search"
+        class="search-input"
+        id="act-search"
+        placeholder="Search description, category, account…"
+        aria-label="Search transactions"
+        value="${escapeHtml(ActivityState.search)}"
+      />
+    </div>
+
+    <div class="chips-row" role="tablist" aria-label="Filter transactions">
+      <button type="button" class="chip ${ActivityState.typeFilter === "all" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "all"}" data-filter="all">All</button>
+      <button type="button" class="chip ${ActivityState.typeFilter === "expense" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "expense"}" data-filter="expense">Expenses</button>
+      <button type="button" class="chip ${ActivityState.typeFilter === "income" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "income"}" data-filter="income">Income</button>
+      <button type="button" class="chip ${ActivityState.typeFilter === "withdrawal" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "withdrawal"}" data-filter="withdrawal">Cash</button>
+      <button type="button" class="chip ${ActivityState.typeFilter === "deleted" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "deleted"}" data-filter="deleted">Trash (${deletedList.length})</button>
+    </div>
+
+    <div id="act-list-slot" class="form-stack" style="gap:10px;"></div>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
+      <button type="button" class="btn btn-secondary btn-sm" id="act-export-csv" style="flex:1;">⬇ Export All CSV</button>
+      ${
+        monthKey !== "all" && periodTx.length > 0 && !isDeletedTab
+          ? `<button type="button" class="btn btn-danger btn-sm" id="act-delete-month" style="flex:1;">Delete ${escapeHtml(formatMonthLabel(monthKey))}</button>`
+          : ""
+      }
+    </div>
+  `;
+
+  renderActivityListOnly(container);
+
+  // Wire shell events (kept stable across search typing)
+  container.querySelector("#act-prev-month")?.addEventListener("click", () => {
+    AppStore.selectedMonth =
+      AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, -1);
+    renderCurrentRoute();
+  });
+
+  container.querySelector("#act-next-month")?.addEventListener("click", () => {
+    AppStore.selectedMonth =
+      AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, 1);
+    renderCurrentRoute();
+  });
+
+  container.querySelector("#act-month-label")?.addEventListener("click", () => {
+    AppStore.selectedMonth = AppStore.selectedMonth === "all" ? getCurrentMonthKey() : "all";
+    renderCurrentRoute();
+  });
+
+  let searchTimer = null;
+  container.querySelector("#act-search")?.addEventListener("input", (e) => {
+    ActivityState.search = e.target.value;
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderActivityListOnly(container), 80);
+  });
+
+  container.querySelectorAll("[data-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ActivityState.typeFilter = btn.getAttribute("data-filter");
+      renderActivityView(container);
+    });
+  });
 
   container.querySelector("#act-export-csv")?.addEventListener("click", () => {
-    exportTransactionsCsv((AppStore.txData && AppStore.txData.transactions) || []);
-    showToast("CSV exported");
+    if (
+      exportTransactionsCsv(
+        (AppStore.txData && AppStore.txData.transactions) || [],
+        (AppStore.txData && AppStore.txData.bank_accounts) || []
+      )
+    ) {
+      showToast("All transactions exported to CSV");
+    }
   });
 
   container.querySelector("#act-delete-month")?.addEventListener("click", () => {

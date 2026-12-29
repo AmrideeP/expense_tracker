@@ -12,7 +12,27 @@ function shortAuthorName(fullName) {
   return s.split(/\s+/)[0];
 }
 
-function renderJointTransactionRow(tx, showDelete = true) {
+function computeJointMemberBreakdown(transactions) {
+  const map = new Map();
+  for (const tx of transactions || []) {
+    const key = shortAuthorName(tx.added_by_name) || "Unknown";
+    const entry = map.get(key) || { name: key, income: 0, expense: 0, count: 0 };
+    if (tx.type === "income") entry.income += Number(tx.amount);
+    else if (tx.type === "expense") entry.expense += Number(tx.amount);
+    entry.count += 1;
+    map.set(key, entry);
+  }
+  return Array.from(map.values())
+    .map((m) => ({
+      ...m,
+      income: roundMoney(m.income),
+      expense: roundMoney(m.expense),
+      net: roundMoney(m.income - m.expense),
+    }))
+    .sort((a, b) => b.income + b.expense - (a.income + a.expense));
+}
+
+function renderJointTransactionRow(tx, showActions = true) {
   const meta = getCategoryMeta(tx.category, tx.type);
   const sign = tx.type === "income" ? "+" : "-";
   const author = shortAuthorName(tx.added_by_name);
@@ -30,13 +50,21 @@ function renderJointTransactionRow(tx, showDelete = true) {
       <div class="tx-item-right">
         <div class="tx-amount tabular ${escapeHtml(tx.type)}">${sign}${formatCurrency(tx.amount)}</div>
         ${
-          showDelete
-            ? `<button type="button" class="tx-delete-btn" data-delete-joint-tx="${escapeHtml(tx.id)}" aria-label="Delete joint entry" title="Delete">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-                </svg>
-              </button>`
+          showActions
+            ? `<div class="tx-row-actions">
+                <button type="button" class="tx-action-btn" data-edit-joint-tx="${escapeHtml(tx.id)}" aria-label="Edit joint entry" title="Edit">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 20h9"></path>
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                  </svg>
+                </button>
+                <button type="button" class="tx-delete-btn" data-delete-joint-tx="${escapeHtml(tx.id)}" aria-label="Delete joint entry" title="Delete">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                  </svg>
+                </button>
+              </div>`
             : ""
         }
       </div>
@@ -44,58 +72,9 @@ function renderJointTransactionRow(tx, showDelete = true) {
   `;
 }
 
-async function renderJointHomeView(container) {
-  const monthKey = AppStore.selectedMonth;
-  let data = AppStore.jointData;
-  if (!data || data.month !== monthKey) {
-    container.innerHTML = `<div class="loading-state"><div class="spinner"></div><p>Loading Joint Account…</p></div>`;
-    data = await AppStore.loadJoint(monthKey);
-  }
-
-  if (!data.linked) {
-    container.innerHTML = `
-      <div class="card empty-state">
-        <div class="empty-state-emoji">🏠</div>
-        <h3 style="margin:0 0 8px;">No Joint Account Linked</h3>
-        <p>Ask your household admin to add your account to <code>household_members</code> in Supabase.</p>
-      </div>
-    `;
-    return;
-  }
-
-  const prevMonthLabel =
-    monthKey === "all" ? "" : formatMonthLabel(shiftMonthKey(monthKey, -1)).split(" ")[0];
-  const opening = Number(data.opening_rollover || 0);
-  const income = Number(data.month_income || 0);
-  const expenses = Number(data.month_expenses || 0);
-  const balance = Number(data.closing_balance || 0);
-  const budget = Number((data.household && data.household.monthly_budget) || 0);
-
-  let budgetHtml = "";
-  if (monthKey !== "all") {
-    if (budget > 0) {
-      const pct = Math.min(100, Math.round((expenses / budget) * 100));
-      const remaining = roundMoney(budget - expenses);
-      budgetHtml = `
-        <div class="hero-budget-bar">
-          <div class="hero-budget-meta">
-            <span>Joint Budget · ${pct}% used</span>
-            <span class="tabular">${remaining >= 0 ? `${formatCurrency(remaining)} left` : `${formatCurrency(Math.abs(remaining))} over`}</span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill" style="width:${pct}%;${remaining < 0 ? "background:#fca5a5;" : ""}"></div>
-          </div>
-        </div>
-      `;
-    } else {
-      budgetHtml = `
-        <div class="hero-budget-bar" style="display:flex;justify-content:space-between;align-items:center;">
-          <span style="font-size:0.78rem;opacity:0.88;">Track a monthly limit for this joint account?</span>
-          <button type="button" id="joint-budget-btn" style="background:rgba(255,255,255,0.2);border:none;color:#fff;border-radius:999px;padding:4px 10px;font-size:0.75rem;font-weight:700;cursor:pointer;">Set Limit</button>
-        </div>
-      `;
-    }
-  }
+function renderJointListOnly(container, data) {
+  const listSlot = container.querySelector("#joint-list-slot");
+  if (!listSlot) return;
 
   const isDeletedTab = JointUiState.typeFilter === "deleted";
   const deletedList = data.deleted || [];
@@ -130,7 +109,7 @@ async function renderJointHomeView(container) {
   } else if (isDeletedTab) {
     listHtml = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span style="font-size:0.8rem;color:var(--muted);">Deleted joint entries</span>
+        <span style="font-size:0.8rem;color:var(--muted);">Deleted joint entries (auto-purged after 90 days)</span>
         <button type="button" class="btn btn-danger btn-sm" id="joint-clear-deleted">Empty Trash</button>
       </div>
       <div class="tx-list">
@@ -176,112 +155,20 @@ async function renderJointHomeView(container) {
       .join("");
   }
 
-  container.innerHTML = `
-    <div class="month-switcher">
-      <button type="button" class="month-arrow" id="joint-prev-month" aria-label="Previous month">‹</button>
-      <button type="button" class="month-label-btn" id="joint-month-label" title="Tap to toggle All Time">${escapeHtml(formatMonthLabel(monthKey))}</button>
-      <button type="button" class="month-arrow" id="joint-next-month" aria-label="Next month">›</button>
-    </div>
+  listSlot.innerHTML = listHtml;
 
-    <section class="hero-card joint-hero">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <span class="hero-label">${escapeHtml((data.household && data.household.name) || "Joint Account")} Balance</span>
-        <button type="button" id="joint-edit-settings" style="background:rgba(255,255,255,0.16);border:none;color:#fff;border-radius:999px;padding:3px 10px;font-size:0.72rem;font-weight:700;cursor:pointer;">Edit</button>
-      </div>
-      <div class="hero-balance tabular">${formatCurrency(balance)}</div>
-      ${
-        monthKey !== "all"
-          ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
-          : ""
-      }
-      <div class="hero-stats">
-        <div class="hero-stat-pill">
-          <div class="hero-stat-label">↓ Income</div>
-          <div class="hero-stat-value tabular">+${formatCurrency(income)}</div>
-        </div>
-        <div class="hero-stat-pill">
-          <div class="hero-stat-label">↑ Expenses</div>
-          <div class="hero-stat-value tabular">-${formatCurrency(expenses)}</div>
-        </div>
-      </div>
-      ${budgetHtml}
-    </section>
+  listSlot.querySelector("#joint-empty-add")?.addEventListener("click", () => openAddJointTransactionSheet("expense"));
 
-    <div class="search-box">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="11" cy="11" r="8"></circle>
-        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-      </svg>
-      <input
-        type="search"
-        class="search-input"
-        id="joint-search"
-        placeholder="Search description, category, or person…"
-        value="${escapeHtml(JointUiState.search)}"
-      />
-    </div>
-
-    <div class="chips-row" role="tablist">
-      <button type="button" class="chip ${JointUiState.typeFilter === "all" ? "active" : ""}" data-jfilter="all">All</button>
-      <button type="button" class="chip ${JointUiState.typeFilter === "expense" ? "active" : ""}" data-jfilter="expense">Expenses</button>
-      <button type="button" class="chip ${JointUiState.typeFilter === "income" ? "active" : ""}" data-jfilter="income">Income</button>
-      <button type="button" class="chip ${JointUiState.typeFilter === "deleted" ? "active" : ""}" data-jfilter="deleted">Trash (${deletedList.length})</button>
-    </div>
-
-    ${listHtml}
-
-    <div style="display:flex;gap:10px;margin-top:4px;">
-      <button type="button" class="btn btn-secondary btn-sm" id="joint-export-csv" style="flex:1;">⬇ Export Joint CSV</button>
-    </div>
-  `;
-
-  // Events
-  container.querySelector("#joint-prev-month")?.addEventListener("click", async () => {
-    AppStore.selectedMonth =
-      AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, -1);
-    AppStore.jointData = null;
-    await renderJointHomeView(container);
-  });
-
-  container.querySelector("#joint-next-month")?.addEventListener("click", async () => {
-    AppStore.selectedMonth =
-      AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, 1);
-    AppStore.jointData = null;
-    await renderJointHomeView(container);
-  });
-
-  container.querySelector("#joint-month-label")?.addEventListener("click", async () => {
-    AppStore.selectedMonth = AppStore.selectedMonth === "all" ? getCurrentMonthKey() : "all";
-    AppStore.jointData = null;
-    await renderJointHomeView(container);
-  });
-
-  container.querySelector("#joint-budget-btn")?.addEventListener("click", () => openJointBudgetSheet(data.household));
-  container.querySelector("#joint-edit-settings")?.addEventListener("click", () => openJointBudgetSheet(data.household));
-  container.querySelector("#joint-empty-add")?.addEventListener("click", () => openAddJointTransactionSheet("expense"));
-
-  const searchInput = container.querySelector("#joint-search");
-  searchInput?.addEventListener("input", (e) => {
-    JointUiState.search = e.target.value;
-    const caret = e.target.selectionStart;
-    renderJointHomeView(container);
-    setTimeout(() => {
-      const next = container.querySelector("#joint-search");
-      if (next) {
-        next.focus();
-        if (caret !== null) next.setSelectionRange(caret, caret);
-      }
-    }, 0);
-  });
-
-  container.querySelectorAll("[data-jfilter]").forEach((btn) => {
+  listSlot.querySelectorAll("[data-edit-joint-tx]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      JointUiState.typeFilter = btn.getAttribute("data-jfilter");
-      renderJointHomeView(container);
+      const id = btn.getAttribute("data-edit-joint-tx");
+      const all = (data.all_transactions || data.transactions || []);
+      const tx = all.find((t) => String(t.id) === String(id));
+      if (tx) openAddJointTransactionSheet(tx.type, tx);
     });
   });
 
-  container.querySelectorAll("[data-delete-joint-tx]").forEach((btn) => {
+  listSlot.querySelectorAll("[data-delete-joint-tx]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-delete-joint-tx");
       try {
@@ -313,7 +200,7 @@ async function renderJointHomeView(container) {
     });
   });
 
-  container.querySelectorAll("[data-restore-joint]").forEach((btn) => {
+  listSlot.querySelectorAll("[data-restore-joint]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-restore-joint");
       try {
@@ -330,7 +217,7 @@ async function renderJointHomeView(container) {
     });
   });
 
-  container.querySelector("#joint-clear-deleted")?.addEventListener("click", () => {
+  listSlot.querySelector("#joint-clear-deleted")?.addEventListener("click", () => {
     if (!deletedList.length) return;
     openConfirmSheet(
       "Empty Joint Trash?",
@@ -347,17 +234,209 @@ async function renderJointHomeView(container) {
       }
     );
   });
+}
+
+function getOrRecomputeJointData(monthKey) {
+  if (!AppStore.jointData || !AppStore.jointData.linked) return null;
+  if (AppStore.jointData.month === monthKey) return AppStore.jointData;
+  if (typeof window.recomputeJointSummary === "function") {
+    AppStore.jointData = window.recomputeJointSummary(AppStore.jointData, monthKey);
+    return AppStore.jointData;
+  }
+  return null;
+}
+
+async function renderJointHomeView(container) {
+  const monthKey = AppStore.selectedMonth;
+  let data = getOrRecomputeJointData(monthKey);
+  if (!data) {
+    container.innerHTML = `<div class="loading-state"><div class="spinner"></div><p>Loading Joint Account…</p></div>`;
+    data = await AppStore.loadJoint(monthKey);
+  }
+
+  if (!data.linked) {
+    container.innerHTML = `
+      <div class="card empty-state">
+        <div class="empty-state-emoji">🏠</div>
+        <h3 style="margin:0 0 8px;">No Joint Account Linked</h3>
+        <p>Ask your household admin to add your account to <code>household_members</code> in Supabase.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const prevMonthLabel =
+    monthKey === "all" ? "" : formatShortMonthLabel(shiftMonthKey(monthKey, -1));
+  const opening = Number(data.opening_rollover || 0);
+  const income = Number(data.month_income || 0);
+  const expenses = Number(data.month_expenses || 0);
+  const balance = Number(data.closing_balance || 0);
+  const budget = Number((data.household && data.household.monthly_budget) || 0);
+  const deletedList = data.deleted || [];
+
+  let budgetHtml = "";
+  if (monthKey !== "all") {
+    if (budget > 0) {
+      const pct = Math.min(100, Math.round((expenses / budget) * 100));
+      const remaining = roundMoney(budget - expenses);
+      budgetHtml = `
+        <div class="hero-budget-bar">
+          <div class="hero-budget-meta">
+            <span>Joint Budget · ${pct}% used</span>
+            <span class="tabular">${remaining >= 0 ? `${formatCurrency(remaining)} left` : `${formatCurrency(Math.abs(remaining))} over`}</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${pct}%;${remaining < 0 ? "background:#fca5a5;" : ""}"></div>
+          </div>
+        </div>
+      `;
+    } else {
+      budgetHtml = `
+        <div class="hero-budget-bar" style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:0.78rem;opacity:0.88;">Track a monthly limit for this joint account?</span>
+          <button type="button" id="joint-budget-btn" style="background:rgba(255,255,255,0.2);border:none;color:#fff;border-radius:999px;padding:4px 10px;font-size:0.75rem;font-weight:700;cursor:pointer;">Set Limit</button>
+        </div>
+      `;
+    }
+  }
+
+  const memberSplits = computeJointMemberBreakdown(data.transactions || []);
+  const splitHtml =
+    memberSplits.length > 1
+      ? `
+        <section class="card" style="padding:14px 16px;">
+          <div class="section-header" style="margin-bottom:8px;">
+            <h2 class="section-title" style="font-size:0.92rem;">Member Contributions</h2>
+          </div>
+          <div class="member-split-list">
+            ${memberSplits
+              .map(
+                (m) => `
+              <div class="member-split-row">
+                <span style="font-weight:700;">${escapeHtml(m.name)}</span>
+                <span class="tabular" style="font-size:0.8rem;color:var(--muted);">
+                  <span style="color:var(--income);">+${formatCurrency(m.income)}</span> ·
+                  <span style="color:var(--expense);">-${formatCurrency(m.expense)}</span>
+                </span>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        </section>
+      `
+      : "";
+
+  container.innerHTML = `
+    <div class="month-switcher">
+      <button type="button" class="month-arrow" id="joint-prev-month" aria-label="Previous month">‹</button>
+      <button type="button" class="month-label-btn" id="joint-month-label" title="Tap to toggle All Time">${escapeHtml(formatMonthLabel(monthKey))}</button>
+      <button type="button" class="month-arrow" id="joint-next-month" aria-label="Next month">›</button>
+    </div>
+
+    <section class="hero-card joint-hero">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <span class="hero-label">${escapeHtml((data.household && data.household.name) || "Joint Account")} Balance</span>
+        <button type="button" id="joint-edit-settings" style="background:rgba(255,255,255,0.16);border:none;color:#fff;border-radius:999px;padding:3px 10px;font-size:0.72rem;font-weight:700;cursor:pointer;">Edit</button>
+      </div>
+      <div class="hero-balance tabular">${formatCurrency(balance)}</div>
+      ${
+        monthKey !== "all"
+          ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
+          : ""
+      }
+      <div class="hero-stats">
+        <div class="hero-stat-pill">
+          <div class="hero-stat-label">↓ Income</div>
+          <div class="hero-stat-value tabular">+${formatCurrency(income)}</div>
+        </div>
+        <div class="hero-stat-pill">
+          <div class="hero-stat-label">↑ Expenses</div>
+          <div class="hero-stat-value tabular">-${formatCurrency(expenses)}</div>
+        </div>
+      </div>
+      ${budgetHtml}
+    </section>
+
+    ${splitHtml}
+
+    <div class="search-box">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="8"></circle>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      </svg>
+      <input
+        type="search"
+        class="search-input"
+        id="joint-search"
+        placeholder="Search description, category, or person…"
+        aria-label="Search joint entries"
+        value="${escapeHtml(JointUiState.search)}"
+      />
+    </div>
+
+    <div class="chips-row" role="tablist" aria-label="Filter joint entries">
+      <button type="button" class="chip ${JointUiState.typeFilter === "all" ? "active" : ""}" role="tab" aria-selected="${JointUiState.typeFilter === "all"}" data-jfilter="all">All</button>
+      <button type="button" class="chip ${JointUiState.typeFilter === "expense" ? "active" : ""}" role="tab" aria-selected="${JointUiState.typeFilter === "expense"}" data-jfilter="expense">Expenses</button>
+      <button type="button" class="chip ${JointUiState.typeFilter === "income" ? "active" : ""}" role="tab" aria-selected="${JointUiState.typeFilter === "income"}" data-jfilter="income">Income</button>
+      <button type="button" class="chip ${JointUiState.typeFilter === "deleted" ? "active" : ""}" role="tab" aria-selected="${JointUiState.typeFilter === "deleted"}" data-jfilter="deleted">Trash (${deletedList.length})</button>
+    </div>
+
+    <div id="joint-list-slot" class="form-stack" style="gap:10px;"></div>
+
+    <div style="display:flex;gap:10px;margin-top:4px;">
+      <button type="button" class="btn btn-secondary btn-sm" id="joint-export-csv" style="flex:1;">⬇ Export All Joint CSV</button>
+    </div>
+  `;
+
+  renderJointListOnly(container, data);
+
+  // Events
+  container.querySelector("#joint-prev-month")?.addEventListener("click", () => {
+    AppStore.selectedMonth =
+      AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, -1);
+    renderJointHomeView(container);
+  });
+
+  container.querySelector("#joint-next-month")?.addEventListener("click", () => {
+    AppStore.selectedMonth =
+      AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, 1);
+    renderJointHomeView(container);
+  });
+
+  container.querySelector("#joint-month-label")?.addEventListener("click", () => {
+    AppStore.selectedMonth = AppStore.selectedMonth === "all" ? getCurrentMonthKey() : "all";
+    renderJointHomeView(container);
+  });
+
+  container.querySelector("#joint-budget-btn")?.addEventListener("click", () => openJointBudgetSheet(data));
+  container.querySelector("#joint-edit-settings")?.addEventListener("click", () => openJointBudgetSheet(data));
+
+  let searchTimer = null;
+  container.querySelector("#joint-search")?.addEventListener("input", (e) => {
+    JointUiState.search = e.target.value;
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderJointListOnly(container, AppStore.jointData || data), 80);
+  });
+
+  container.querySelectorAll("[data-jfilter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      JointUiState.typeFilter = btn.getAttribute("data-jfilter");
+      renderJointHomeView(container);
+    });
+  });
 
   container.querySelector("#joint-export-csv")?.addEventListener("click", () => {
-    exportJointCsv(data.all_transactions || []);
-    showToast("Joint CSV exported");
+    if (exportJointCsv(data.all_transactions || [])) {
+      showToast("Joint CSV exported");
+    }
   });
 }
 
 async function renderJointStatsView(container) {
   const monthKey = AppStore.selectedMonth;
-  let data = AppStore.jointData;
-  if (!data || data.month !== monthKey) {
+  let data = getOrRecomputeJointData(monthKey);
+  if (!data) {
     container.innerHTML = `<div class="loading-state"><div class="spinner"></div></div>`;
     data = await AppStore.loadJoint(monthKey);
   }
@@ -383,17 +462,18 @@ async function renderJointStatsView(container) {
     .sort((a, b) => b.value - a.value);
 
   const total = roundMoney(items.reduce((s, i) => s + i.value, 0));
+  const memberSplits = computeJointMemberBreakdown(periodTx);
 
   container.innerHTML = `
     <div class="month-switcher">
-      <button type="button" class="month-arrow" id="jstats-prev">‹</button>
+      <button type="button" class="month-arrow" id="jstats-prev" aria-label="Previous month">‹</button>
       <button type="button" class="month-label-btn" id="jstats-label">${escapeHtml(formatMonthLabel(monthKey))}</button>
-      <button type="button" class="month-arrow" id="jstats-next">›</button>
+      <button type="button" class="month-arrow" id="jstats-next" aria-label="Next month">›</button>
     </div>
 
-    <div class="segmented" role="tablist">
-      <button type="button" class="segmented-btn ${mode === "expense" ? "active" : ""}" data-jstats-mode="expense">Expenses</button>
-      <button type="button" class="segmented-btn ${mode === "income" ? "active" : ""}" data-jstats-mode="income">Income</button>
+    <div class="segmented" role="tablist" aria-label="Joint stats breakdown type">
+      <button type="button" class="segmented-btn ${mode === "expense" ? "active" : ""}" role="tab" aria-selected="${mode === "expense"}" data-jstats-mode="expense">Expenses</button>
+      <button type="button" class="segmented-btn ${mode === "income" ? "active" : ""}" role="tab" aria-selected="${mode === "income"}" data-jstats-mode="income">Income</button>
     </div>
 
     <section class="card">
@@ -441,6 +521,33 @@ async function renderJointStatsView(container) {
       }
     </section>
 
+    ${
+      memberSplits.length
+        ? `
+          <section class="card">
+            <div class="section-header">
+              <h2 class="section-title">By Member</h2>
+            </div>
+            <div class="member-split-list">
+              ${memberSplits
+                .map(
+                  (m) => `
+                <div class="member-split-row">
+                  <span style="font-weight:700;">${escapeHtml(m.name)} <span style="font-weight:500;color:var(--muted);font-size:0.78rem;">(${m.count})</span></span>
+                  <span class="tabular" style="font-size:0.84rem;">
+                    <span style="color:var(--income);">+${formatCurrency(m.income)}</span> ·
+                    <span style="color:var(--expense);">-${formatCurrency(m.expense)}</span>
+                  </span>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          </section>
+        `
+        : ""
+    }
+
     <section class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
       <div>
         <div class="field-label" style="margin-bottom:2px;">Opening Rollover</div>
@@ -453,22 +560,19 @@ async function renderJointStatsView(container) {
     </section>
   `;
 
-  container.querySelector("#jstats-prev")?.addEventListener("click", async () => {
+  container.querySelector("#jstats-prev")?.addEventListener("click", () => {
     AppStore.selectedMonth =
       AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, -1);
-    AppStore.jointData = null;
-    await renderJointStatsView(container);
+    renderJointStatsView(container);
   });
-  container.querySelector("#jstats-next")?.addEventListener("click", async () => {
+  container.querySelector("#jstats-next")?.addEventListener("click", () => {
     AppStore.selectedMonth =
       AppStore.selectedMonth === "all" ? getCurrentMonthKey() : shiftMonthKey(AppStore.selectedMonth, 1);
-    AppStore.jointData = null;
-    await renderJointStatsView(container);
+    renderJointStatsView(container);
   });
-  container.querySelector("#jstats-label")?.addEventListener("click", async () => {
+  container.querySelector("#jstats-label")?.addEventListener("click", () => {
     AppStore.selectedMonth = AppStore.selectedMonth === "all" ? getCurrentMonthKey() : "all";
-    AppStore.jointData = null;
-    await renderJointStatsView(container);
+    renderJointStatsView(container);
   });
   container.querySelectorAll("[data-jstats-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -478,9 +582,12 @@ async function renderJointStatsView(container) {
   });
 }
 
-function openJointBudgetSheet(household) {
-  const currentName = (household && household.name) || "Joint Account";
-  const currentBudget = (household && Number(household.monthly_budget)) || 0;
+function openJointBudgetSheet(jointData) {
+  const household = (jointData && jointData.household) || jointData || {};
+  const currentName = household.name || "Joint Account";
+  const currentBudget = Number(household.monthly_budget) || 0;
+  const currentDisplayName = (jointData && jointData.display_name) || (AppStore.profile && AppStore.profile.name) || "";
+  const members = (jointData && Array.isArray(jointData.members) && jointData.members) || [];
 
   openSheet("Joint Account Settings", (body) => {
     body.innerHTML = `
@@ -490,9 +597,29 @@ function openJointBudgetSheet(household) {
           <input class="input" id="js-name" required maxlength="60" value="${escapeHtml(currentName)}" />
         </div>
         <div>
+          <label class="field-label" for="js-display-name">Your Display Name in Joint Account</label>
+          <input class="input" id="js-display-name" maxlength="60" value="${escapeHtml(currentDisplayName)}" placeholder="e.g. Amrideep" />
+        </div>
+        <div>
           <label class="field-label" for="js-budget">Monthly Spending Limit (₹, optional)</label>
           <input class="input tabular" id="js-budget" inputmode="decimal" value="${currentBudget ? formatIndianInput(String(currentBudget)) : ""}" placeholder="e.g. 15,000" />
         </div>
+        ${
+          members.length
+            ? `
+              <div>
+                <span class="field-label">Household Members (${members.length})</span>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${members
+                    .map(
+                      (m) => `<span class="badge">${escapeHtml(m.display_name || "Member")}</span>`
+                    )
+                    .join("")}
+                </div>
+              </div>
+            `
+            : ""
+        }
         <button type="submit" class="btn btn-primary btn-block">Save Joint Settings</button>
       </form>
     `;
@@ -512,6 +639,7 @@ function openJointBudgetSheet(household) {
           method: "POST",
           body: JSON.stringify({
             name: body.querySelector("#js-name").value.trim(),
+            display_name: body.querySelector("#js-display-name").value.trim(),
             monthly_budget: budgetNum > 0 ? roundMoney(budgetNum) : 0,
             month: AppStore.selectedMonth,
           }),
@@ -527,12 +655,15 @@ function openJointBudgetSheet(household) {
   });
 }
 
-function openAddJointTransactionSheet(initialType = "expense") {
-  let txType = initialType === "income" ? "income" : "expense";
-  let selectedCategory = txType === "income" ? "Contribution" : "Groceries";
-  let selectedDate = getLocalTodayIso();
+function openAddJointTransactionSheet(initialType = "expense", existing = null) {
+  const isEdit = Boolean(existing);
+  let txType = isEdit ? (existing.type === "income" ? "income" : "expense") : initialType === "income" ? "income" : "expense";
+  let selectedCategory = isEdit ? existing.category || "Other" : txType === "income" ? "Contribution" : "Groceries";
+  let selectedDate = isEdit ? existing.date || getLocalTodayIso() : getLocalTodayIso();
+  let descriptionDraft = isEdit ? existing.description || "" : "";
+  let amountDraft = isEdit ? formatIndianInput(String(existing.amount || "")) : "";
 
-  openSheet("Add Joint Entry", (body) => {
+  openSheet(isEdit ? "Edit Joint Entry" : "Add Joint Entry", (body) => {
     function renderContent() {
       const cats =
         txType === "income"
@@ -550,14 +681,14 @@ function openAddJointTransactionSheet(initialType = "expense") {
       body.innerHTML = `
         <form id="add-joint-form" class="form-stack">
           <div class="segmented" role="tablist">
-            <button type="button" class="segmented-btn ${txType === "expense" ? "active" : ""}" data-jtxtype="expense">Expense</button>
-            <button type="button" class="segmented-btn ${txType === "income" ? "active" : ""}" data-jtxtype="income">Income</button>
+            <button type="button" class="segmented-btn ${txType === "expense" ? "active" : ""}" role="tab" aria-selected="${txType === "expense"}" data-jtxtype="expense">Expense</button>
+            <button type="button" class="segmented-btn ${txType === "income" ? "active" : ""}" role="tab" aria-selected="${txType === "income"}" data-jtxtype="income">Income</button>
           </div>
 
           <div class="amount-hero-wrap">
             <div class="amount-hero-row">
               <span class="amount-currency">₹</span>
-              <input type="text" inputmode="decimal" id="jtx-amount" class="amount-hero-input" placeholder="0.00" required autocomplete="off" />
+              <input type="text" inputmode="decimal" id="jtx-amount" class="amount-hero-input" value="${escapeHtml(amountDraft)}" placeholder="0.00" required autocomplete="off" />
             </div>
             <div class="preset-row">
               <button type="button" class="preset-chip" data-jadd-amt="100">+₹100</button>
@@ -585,7 +716,7 @@ function openAddJointTransactionSheet(initialType = "expense") {
 
           <div>
             <label class="field-label" for="jtx-desc">Description</label>
-            <input type="text" class="input" id="jtx-desc" placeholder="${txType === "income" ? "e.g. Monthly transfer" : "e.g. Vegetables & milk"}" required />
+            <input type="text" class="input" id="jtx-desc" value="${escapeHtml(descriptionDraft)}" placeholder="${txType === "income" ? "e.g. Monthly transfer" : "e.g. Vegetables & milk"}" required />
           </div>
 
           <div>
@@ -598,14 +729,21 @@ function openAddJointTransactionSheet(initialType = "expense") {
           </div>
 
           <button type="submit" class="btn btn-primary btn-block" id="jtx-submit-btn">
-            Add Joint ${txType === "income" ? "Income" : "Expense"}
+            ${isEdit ? "Save Changes" : `Add Joint ${txType === "income" ? "Income" : "Expense"}`}
           </button>
         </form>
       `;
 
       const amtEl = body.querySelector("#jtx-amount");
+      const descEl = body.querySelector("#jtx-desc");
       attachIndianCommaFormatter(amtEl);
-      setTimeout(() => amtEl?.focus(), 60);
+      amtEl?.addEventListener("input", (e) => {
+        amountDraft = e.target.value;
+      });
+      descEl?.addEventListener("input", (e) => {
+        descriptionDraft = e.target.value;
+      });
+      if (!isEdit) setTimeout(() => amtEl?.focus(), 60);
 
       body.querySelectorAll("[data-jtxtype]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -619,7 +757,8 @@ function openAddJointTransactionSheet(initialType = "expense") {
         btn.addEventListener("click", () => {
           const delta = Number(btn.getAttribute("data-jadd-amt"));
           const current = parseIndianNumber(amtEl.value) || 0;
-          amtEl.value = formatIndianInput(String(roundMoney(current + delta)));
+          amountDraft = formatIndianInput(String(roundMoney(current + delta)));
+          amtEl.value = amountDraft;
         });
       });
 
@@ -660,7 +799,7 @@ function openAddJointTransactionSheet(initialType = "expense") {
           return;
         }
         const category = body.querySelector("#jtx-cat-custom").value.trim() || "Other";
-        const description = body.querySelector("#jtx-desc").value.trim();
+        const description = descEl.value.trim();
         if (!description) {
           showToast("Description is required", true);
           return;
@@ -670,7 +809,10 @@ function openAddJointTransactionSheet(initialType = "expense") {
         submitBtn.disabled = true;
         try {
           const entryDate = dateEl.value || getLocalTodayIso();
-          const res = await apiFetch("/api/joint", {
+          const url = isEdit
+            ? `/api/joint/update/${encodeURIComponent(existing.id)}`
+            : "/api/joint";
+          const res = await apiFetch(url, {
             method: "POST",
             body: JSON.stringify({
               type: txType,
@@ -679,13 +821,31 @@ function openAddJointTransactionSheet(initialType = "expense") {
               description,
               date: entryDate,
               month: AppStore.selectedMonth,
-              added_by_name: (AppStore.profile && AppStore.profile.name) || "",
+              added_by_name:
+                (AppStore.jointData && AppStore.jointData.display_name) ||
+                (AppStore.profile && AppStore.profile.name) ||
+                "",
             }),
           });
           AppStore.jointData = res;
           closeSheet();
           renderCurrentRoute();
-          showToast("Joint entry added!");
+          const entryMonth = entryDate.slice(0, 7);
+          if (AppStore.selectedMonth !== "all" && entryMonth && entryMonth !== AppStore.selectedMonth) {
+            showToast(
+              isEdit ? `Saved in ${formatMonthLabel(entryMonth)}` : `Added to ${formatMonthLabel(entryMonth)}`,
+              false,
+              {
+                label: "View",
+                onClick: () => {
+                  AppStore.selectedMonth = entryMonth;
+                  renderCurrentRoute();
+                },
+              }
+            );
+          } else {
+            showToast(isEdit ? "Joint entry updated!" : "Joint entry added!");
+          }
         } catch (err) {
           showToast(err.message, true);
           submitBtn.disabled = false;

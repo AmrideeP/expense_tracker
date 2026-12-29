@@ -8,12 +8,33 @@ window.supabaseClient = sb;
 
 let lastDeletedTxId = null;
 let lastDeletedJointTxId = null;
+let trashPurgeAttempted = false;
 
 function sbRound(v) {
   return Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
 }
 
-function computeEmi(principal, annualRoi, months) {
+function sbLocalTodayIso() {
+  if (typeof getLocalTodayIso === "function") return getLocalTodayIso();
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function sbLocalMonthKey() {
+  return sbLocalTodayIso().slice(0, 7);
+}
+
+function sbNextMonthStartIso(monthKey) {
+  if (typeof nextMonthStartIso === "function") return nextMonthStartIso(monthKey);
+  const [y, m] = String(monthKey || "").split("-").map(Number);
+  if (!y || m < 1 || m > 12) throw new Error("Month must be in YYYY-MM format.");
+  const ny = m === 12 ? y + 1 : y;
+  const nm = m === 12 ? 1 : m + 1;
+  return `${ny}-${String(nm).padStart(2, "0")}-01`;
+}
+
+function sbComputeEmi(principal, annualRoi, months) {
+  if (typeof computeEmi === "function") return computeEmi(principal, annualRoi, months);
   if (principal <= 0 || months <= 0) return 0;
   const r = annualRoi / 12 / 100;
   if (r === 0) return sbRound(principal / months);
@@ -21,12 +42,39 @@ function computeEmi(principal, annualRoi, months) {
   return sbRound((principal * r * factor) / (factor - 1));
 }
 
-function computeMonthsLeft(principal, annualRoi, emi) {
+function sbComputeMonthsLeft(principal, annualRoi, emi) {
+  if (typeof computeMonthsLeft === "function") return computeMonthsLeft(principal, annualRoi, emi);
   if (principal <= 0 || emi <= 0) return 0;
   const r = annualRoi / 12 / 100;
-  if (r === 0) return Math.ceil(principal / emi);
+  if (r === 0) return Math.max(1, Math.ceil(principal / emi - 1e-9));
   if (emi <= principal * r) return 999;
-  return Math.ceil(-Math.log(1 - (principal * r) / emi) / Math.log(1 + r));
+  const months = -Math.log(1 - (principal * r) / emi) / Math.log(1 + r);
+  return Math.max(1, Math.ceil(months - 1e-9));
+}
+
+function isMissingRpcError(error) {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const msg = String(error.message || "").toLowerCase();
+  return code === "PGRST202" || code === "42883" || msg.includes("could not find the function");
+}
+
+async function callRpcOrFallback(rpcName, params, fallbackFn) {
+  const { data, error } = await sb.rpc(rpcName, params);
+  if (!error) return data;
+  if (isMissingRpcError(error)) {
+    return fallbackFn();
+  }
+  throw new Error(error.message || `RPC ${rpcName} failed`);
+}
+
+async function maybePurgeExpiredTrash() {
+  if (trashPurgeAttempted) return;
+  trashPurgeAttempted = true;
+  const { error } = await sb.rpc("purge_expired_trash", { p_days: 90 });
+  if (error && !isMissingRpcError(error)) {
+    console.warn("Trash purge skipped:", error.message);
+  }
 }
 
 async function getCurrentUserId() {
@@ -45,22 +93,55 @@ async function adjustBankBalance(accountId, txType, amount, multiplier) {
       : 0;
   if (!delta) return;
 
-  const { data: acct } = await sb
+  const { data: acct, error: fetchErr } = await sb
     .from("assets")
     .select("id, amount")
     .eq("id", accountId)
     .eq("section", "bank")
     .maybeSingle();
+  if (fetchErr) throw new Error(fetchErr.message);
 
   if (acct) {
-    await sb
+    const { error: updErr } = await sb
       .from("assets")
       .update({ amount: sbRound(Number(acct.amount) + delta) })
       .eq("id", acct.id);
+    if (updErr) throw new Error(updErr.message);
   }
 }
 
+async function assertTxNotLinked(txId) {
+  const [{ data: dp, error: dpErr }, { data: fc, error: fcErr }] = await Promise.all([
+    sb.from("debt_payments").select("id").eq("expense_tx_id", txId).limit(1).maybeSingle(),
+    sb.from("fixed_completions").select("id").eq("expense_tx_id", txId).limit(1).maybeSingle(),
+  ]);
+  if (dpErr) throw new Error(dpErr.message);
+  if (fcErr) throw new Error(fcErr.message);
+  if (dp) {
+    throw new Error("This expense is linked to a loan payment. Manage it in Wallet → Debt so loan principal stays in sync.");
+  }
+  if (fc) {
+    throw new Error("This expense is linked to a fixed bill. Unmark it in Wallet → Fixed so records stay in sync.");
+  }
+}
+
+async function resolveAccountId(txType, rawAccountId) {
+  if (txType === "withdrawal") return "";
+  const trimmed = String(rawAccountId || "").trim();
+  if (trimmed) return trimmed;
+  const { data: def, error } = await sb
+    .from("assets")
+    .select("id")
+    .eq("section", "bank")
+    .eq("is_default", true)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return def ? def.id : "cash";
+}
+
 async function getTransactionsSummary() {
+  await maybePurgeExpiredTrash();
   const [{ data: allTx, error: txErr }, { data: banks, error: bankErr }] = await Promise.all([
     sb.from("transactions").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }),
     sb.from("assets").select("*").eq("section", "bank").order("created_at", { ascending: false }),
@@ -69,7 +150,9 @@ async function getTransactionsSummary() {
   if (bankErr) throw new Error(bankErr.message);
 
   const active = (allTx || []).filter((t) => !t.deleted_at);
-  const deleted = (allTx || []).filter((t) => Boolean(t.deleted_at));
+  const deleted = (allTx || [])
+    .filter((t) => Boolean(t.deleted_at))
+    .sort((a, b) => String(b.deleted_at || "").localeCompare(String(a.deleted_at || "")));
   const bankAccounts = banks || [];
   const defaultAcct = bankAccounts.find((b) => b.is_default);
 
@@ -120,8 +203,19 @@ async function getAssetsSummary() {
 }
 
 async function getDebtsSummary() {
-  const { data: debts, error } = await sb.from("debts").select("*").order("created_at", { ascending: false });
+  const [{ data: debts, error }, { data: payments, error: pErr }] = await Promise.all([
+    sb.from("debts").select("*").order("created_at", { ascending: false }),
+    sb.from("debt_payments").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }),
+  ]);
   if (error) throw new Error(error.message);
+  if (pErr) throw new Error(pErr.message);
+
+  const paymentsByDebt = new Map();
+  for (const p of payments || []) {
+    const arr = paymentsByDebt.get(p.debt_id) || [];
+    arr.push(p);
+    paymentsByDebt.set(p.debt_id, arr);
+  }
 
   const list = (debts || []).map((d) => {
     const due = Number(d.total_due);
@@ -132,6 +226,7 @@ async function getDebtsSummary() {
       ...d,
       monthly_interest,
       emi_warning: due > 0 && emi_amount > 0 && emi_amount <= monthly_interest,
+      payments: paymentsByDebt.get(d.id) || [],
     };
   });
 
@@ -143,7 +238,7 @@ async function getDebtsSummary() {
 }
 
 async function getFixedSummary(monthKey) {
-  const mk = monthKey || new Date().toISOString().slice(0, 7);
+  const mk = monthKey || sbLocalMonthKey();
   const [{ data: items, error: fErr }, { data: comps, error: cErr }] = await Promise.all([
     sb.from("fixed_expenses").select("*").order("due_day", { ascending: true }),
     sb.from("fixed_completions").select("*").eq("month", mk),
@@ -183,11 +278,10 @@ async function getJointMembership() {
   if (mErr) throw new Error(mErr.message);
   if (!member) return null;
 
-  const { data: household, error: hErr } = await sb
-    .from("households")
-    .select("*")
-    .eq("id", member.household_id)
-    .maybeSingle();
+  const [{ data: household, error: hErr }, { data: members, error: memsErr }] = await Promise.all([
+    sb.from("households").select("*").eq("id", member.household_id).maybeSingle(),
+    sb.from("household_members").select("user_id, display_name").eq("household_id", member.household_id),
+  ]);
   if (hErr) throw new Error(hErr.message);
   if (!household) return null;
 
@@ -195,42 +289,15 @@ async function getJointMembership() {
     household,
     display_name: member.display_name || "",
     user_id: uid,
+    members: memsErr ? [{ user_id: uid, display_name: member.display_name || "" }] : members || [],
   };
 }
 
-async function getJointSummary(monthKey) {
-  const membership = await getJointMembership();
-  if (!membership) {
-    return {
-      linked: false,
-      household: null,
-      display_name: "",
-      month: monthKey || new Date().toISOString().slice(0, 7),
-      transactions: [],
-      all_transactions: [],
-      deleted: [],
-      opening_rollover: 0,
-      month_income: 0,
-      month_expenses: 0,
-      closing_balance: 0,
-      total_income: 0,
-      total_expenses: 0,
-      total_balance: 0,
-    };
-  }
-
-  const mk = monthKey || new Date().toISOString().slice(0, 7);
-  const { data: rows, error } = await sb
-    .from("joint_transactions")
-    .select("*")
-    .eq("household_id", membership.household.id)
-    .order("date", { ascending: false })
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(error.message);
-
-  const all = rows || [];
-  const active = all.filter((r) => !r.deleted_at);
-  const deleted = all.filter((r) => Boolean(r.deleted_at));
+function recomputeJointSummary(baseData, monthKey) {
+  if (!baseData || !baseData.linked) return baseData;
+  const mk = monthKey || sbLocalMonthKey();
+  const active = baseData.all_transactions || [];
+  const deleted = baseData.deleted || [];
 
   const total_income = sbRound(active.filter((r) => r.type === "income").reduce((s, r) => s + Number(r.amount), 0));
   const total_expenses = sbRound(active.filter((r) => r.type === "expense").reduce((s, r) => s + Number(r.amount), 0));
@@ -252,9 +319,7 @@ async function getJointSummary(monthKey) {
   const closing_balance = sbRound(opening_rollover + month_income - month_expenses);
 
   return {
-    linked: true,
-    household: membership.household,
-    display_name: membership.display_name,
+    ...baseData,
     month: mk,
     transactions: periodTx,
     all_transactions: active,
@@ -267,6 +332,57 @@ async function getJointSummary(monthKey) {
     total_expenses,
     total_balance,
   };
+}
+window.recomputeJointSummary = recomputeJointSummary;
+
+async function getJointSummary(monthKey) {
+  const membership = await getJointMembership();
+  if (!membership) {
+    return {
+      linked: false,
+      household: null,
+      display_name: "",
+      members: [],
+      month: monthKey || sbLocalMonthKey(),
+      transactions: [],
+      all_transactions: [],
+      deleted: [],
+      opening_rollover: 0,
+      month_income: 0,
+      month_expenses: 0,
+      closing_balance: 0,
+      total_income: 0,
+      total_expenses: 0,
+      total_balance: 0,
+    };
+  }
+
+  const mk = monthKey || sbLocalMonthKey();
+  const { data: rows, error } = await sb
+    .from("joint_transactions")
+    .select("*")
+    .eq("household_id", membership.household.id)
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(error.message);
+
+  const all = rows || [];
+  const active = all.filter((r) => !r.deleted_at);
+  const deleted = all
+    .filter((r) => Boolean(r.deleted_at))
+    .sort((a, b) => String(b.deleted_at || "").localeCompare(String(a.deleted_at || "")));
+
+  return recomputeJointSummary(
+    {
+      linked: true,
+      household: membership.household,
+      display_name: membership.display_name,
+      members: membership.members,
+      all_transactions: active,
+      deleted,
+    },
+    mk
+  );
 }
 
 window.SupabaseApi = {
@@ -288,7 +404,7 @@ window.SupabaseApi = {
       const payload = {
         id: uid,
         name: String(body.name || "").trim(),
-        monthly_budget: Number(body.monthly_budget || 0),
+        monthly_budget: Math.max(0, Number(body.monthly_budget || 0)),
         updated_at: new Date().toISOString(),
       };
       const { data, error } = await sb.from("profiles").upsert(payload).select().single();
@@ -301,43 +417,120 @@ window.SupabaseApi = {
       return getTransactionsSummary();
     }
     if (path === "/api/transactions" && method === "POST") {
-      const uid = await getCurrentUserId();
-      let accountId = body.type === "withdrawal" ? "" : String(body.account_id || "");
-      if (body.type !== "withdrawal" && !accountId) {
-        const { data: def } = await sb.from("assets").select("id").eq("section", "bank").eq("is_default", true).maybeSingle();
-        accountId = def ? def.id : "cash";
-      }
-      const { data: inserted, error } = await sb
-        .from("transactions")
-        .insert({
-          user_id: uid,
-          date: body.date,
-          type: body.type,
-          category: body.category || "Other",
-          description: body.description,
-          amount: Number(body.amount),
-          account_id: accountId,
-        })
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
-      await adjustBankBalance(accountId, body.type, body.amount, 1);
+      const inserted = await callRpcOrFallback(
+        "create_transaction",
+        {
+          p_date: body.date,
+          p_type: body.type,
+          p_category: body.category || "Other",
+          p_description: body.description,
+          p_amount: Number(body.amount),
+          p_account_id: body.type === "withdrawal" ? "" : String(body.account_id || ""),
+        },
+        async () => {
+          const uid = await getCurrentUserId();
+          const accountId = await resolveAccountId(body.type, body.account_id);
+          const { data, error } = await sb
+            .from("transactions")
+            .insert({
+              user_id: uid,
+              date: body.date,
+              type: body.type,
+              category: body.category || "Other",
+              description: body.description,
+              amount: sbRound(body.amount),
+              account_id: accountId,
+            })
+            .select()
+            .single();
+          if (error) throw new Error(error.message);
+          await adjustBankBalance(accountId, body.type, body.amount, 1);
+          return data;
+        }
+      );
       return { transaction: inserted, ...(await getTransactionsSummary()) };
     }
+    if (path.startsWith("/api/transactions/update/") && method === "POST") {
+      const txId = decodeURIComponent(path.replace("/api/transactions/update/", ""));
+      const updated = await callRpcOrFallback(
+        "update_transaction",
+        {
+          p_id: txId,
+          p_date: body.date,
+          p_type: body.type,
+          p_category: body.category || "Other",
+          p_description: body.description,
+          p_amount: Number(body.amount),
+          p_account_id: body.type === "withdrawal" ? "" : String(body.account_id || ""),
+        },
+        async () => {
+          await assertTxNotLinked(txId);
+          const { data: oldTx, error: oldErr } = await sb
+            .from("transactions")
+            .select("*")
+            .eq("id", txId)
+            .is("deleted_at", null)
+            .single();
+          if (oldErr) throw new Error(oldErr.message);
+          const accountId = await resolveAccountId(body.type, body.account_id);
+          await adjustBankBalance(oldTx.account_id, oldTx.type, oldTx.amount, -1);
+          const { data: nextTx, error: updErr } = await sb
+            .from("transactions")
+            .update({
+              date: body.date,
+              type: body.type,
+              category: body.category || "Other",
+              description: body.description,
+              amount: sbRound(body.amount),
+              account_id: accountId,
+            })
+            .eq("id", txId)
+            .select()
+            .single();
+          if (updErr) {
+            await adjustBankBalance(oldTx.account_id, oldTx.type, oldTx.amount, 1);
+            throw new Error(updErr.message);
+          }
+          await adjustBankBalance(accountId, body.type, body.amount, 1);
+          return nextTx;
+        }
+      );
+      return { transaction: updated, ...(await getTransactionsSummary()) };
+    }
     if (path === "/api/transactions/undo" && method === "POST") {
-      if (!lastDeletedTxId) throw new Error("No deleted entries to undo.");
-      return this.request(`/api/transactions/restore/${encodeURIComponent(lastDeletedTxId)}`, { method: "POST" });
+      let targetId = lastDeletedTxId;
+      if (!targetId) {
+        const { data: latest, error } = await sb
+          .from("transactions")
+          .select("id")
+          .not("deleted_at", "is", null)
+          .order("deleted_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        targetId = latest ? latest.id : null;
+      }
+      if (!targetId) throw new Error("No deleted entries to undo.");
+      return this.request(`/api/transactions/restore/${encodeURIComponent(targetId)}`, { method: "POST" });
     }
     if (path.startsWith("/api/transactions/restore/") && method === "POST") {
       const txId = decodeURIComponent(path.replace("/api/transactions/restore/", ""));
-      const { data: tx, error } = await sb
-        .from("transactions")
-        .update({ deleted_at: null })
-        .eq("id", txId)
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
-      await adjustBankBalance(tx.account_id, tx.type, tx.amount, 1);
+      const tx = await callRpcOrFallback(
+        "restore_transaction",
+        { p_id: txId },
+        async () => {
+          const { data, error } = await sb
+            .from("transactions")
+            .update({ deleted_at: null })
+            .eq("id", txId)
+            .not("deleted_at", "is", null)
+            .select()
+            .single();
+          if (error) throw new Error(error.message);
+          await adjustBankBalance(data.account_id, data.type, data.amount, 1);
+          return data;
+        }
+      );
       if (lastDeletedTxId === txId) lastDeletedTxId = null;
       return { restored: tx, ...(await getTransactionsSummary()) };
     }
@@ -348,33 +541,64 @@ window.SupabaseApi = {
     }
     if (path.startsWith("/api/transactions/month/") && method === "DELETE") {
       const mk = decodeURIComponent(path.replace("/api/transactions/month/", ""));
-      const start = `${mk}-01`;
-      const [y, m] = mk.split("-").map(Number);
-      const next = new Date(y, m, 1).toISOString().slice(0, 10);
-      const { data: rows, error } = await sb
-        .from("transactions")
-        .update({ deleted_at: new Date().toISOString() })
-        .is("deleted_at", null)
-        .gte("date", start)
-        .lt("date", next)
-        .select();
-      if (error) throw new Error(error.message);
-      for (const r of rows || []) {
-        await adjustBankBalance(r.account_id, r.type, r.amount, -1);
-      }
-      return { deleted_count: (rows || []).length, ...(await getTransactionsSummary()) };
+      const deletedCount = await callRpcOrFallback(
+        "delete_month_transactions",
+        { p_month: mk },
+        async () => {
+          const start = `${mk}-01`;
+          const next = sbNextMonthStartIso(mk);
+          const [{ data: candidates, error: cErr }, { data: dpRows, error: dpErr }, { data: fcRows, error: fcErr }] =
+            await Promise.all([
+              sb.from("transactions").select("*").is("deleted_at", null).gte("date", start).lt("date", next),
+              sb.from("debt_payments").select("expense_tx_id").not("expense_tx_id", "is", null),
+              sb.from("fixed_completions").select("expense_tx_id").not("expense_tx_id", "is", null),
+            ]);
+          if (cErr) throw new Error(cErr.message);
+          if (dpErr) throw new Error(dpErr.message);
+          if (fcErr) throw new Error(fcErr.message);
+
+          const protectedIds = new Set([
+            ...(dpRows || []).map((r) => r.expense_tx_id),
+            ...(fcRows || []).map((r) => r.expense_tx_id),
+          ]);
+          const deletable = (candidates || []).filter((r) => !protectedIds.has(r.id));
+          if (!deletable.length) return 0;
+
+          const { data: rows, error } = await sb
+            .from("transactions")
+            .update({ deleted_at: new Date().toISOString() })
+            .in("id", deletable.map((r) => r.id))
+            .is("deleted_at", null)
+            .select();
+          if (error) throw new Error(error.message);
+          for (const r of rows || []) {
+            await adjustBankBalance(r.account_id, r.type, r.amount, -1);
+          }
+          return (rows || []).length;
+        }
+      );
+      return { deleted_count: Number(deletedCount || 0), ...(await getTransactionsSummary()) };
     }
     if (path.startsWith("/api/transactions/") && method === "DELETE") {
       const txId = decodeURIComponent(path.replace("/api/transactions/", ""));
-      const { data: tx, error } = await sb
-        .from("transactions")
-        .update({ deleted_at: new Date().toISOString() })
-        .eq("id", txId)
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
+      const tx = await callRpcOrFallback(
+        "soft_delete_transaction",
+        { p_id: txId },
+        async () => {
+          await assertTxNotLinked(txId);
+          const { data, error } = await sb
+            .from("transactions")
+            .update({ deleted_at: new Date().toISOString() })
+            .eq("id", txId)
+            .is("deleted_at", null)
+            .select()
+            .single();
+          if (error) throw new Error(error.message);
+          await adjustBankBalance(data.account_id, data.type, data.amount, -1);
+          return data;
+        }
+      );
       lastDeletedTxId = txId;
-      await adjustBankBalance(tx.account_id, tx.type, tx.amount, -1);
       return { deleted_entry: tx, ...(await getTransactionsSummary()) };
     }
 
@@ -382,8 +606,10 @@ window.SupabaseApi = {
     if (path === "/api/assets" && method === "GET") return getAssetsSummary();
     if (path === "/api/assets" && method === "POST") {
       const uid = await getCurrentUserId();
-      if (body.section === "bank" && body.is_default) {
-        await sb.from("assets").update({ is_default: false }).eq("section", "bank");
+      const makeDefault = Boolean(body.section === "bank" && body.is_default);
+      if (makeDefault) {
+        const { error: clearErr } = await sb.from("assets").update({ is_default: false }).eq("section", "bank").eq("is_default", true);
+        if (clearErr) throw new Error(clearErr.message);
       }
       const { data: asset, error } = await sb
         .from("assets")
@@ -393,9 +619,9 @@ window.SupabaseApi = {
           category: body.category || "Savings",
           name: body.name,
           institution: body.institution || "",
-          amount: Number(body.amount),
+          amount: sbRound(body.amount),
           notes: body.notes || "",
-          is_default: Boolean(body.section === "bank" && body.is_default),
+          is_default: makeDefault,
         })
         .select()
         .single();
@@ -404,9 +630,7 @@ window.SupabaseApi = {
     }
     if (path.startsWith("/api/assets/update/") && method === "POST") {
       const id = decodeURIComponent(path.replace("/api/assets/update/", ""));
-      if (body.section === "bank" && body.is_default) {
-        await sb.from("assets").update({ is_default: false }).eq("section", "bank");
-      }
+      const makeDefault = Boolean(body.section === "bank" && body.is_default);
       const { data: asset, error } = await sb
         .from("assets")
         .update({
@@ -414,14 +638,26 @@ window.SupabaseApi = {
           category: body.category,
           name: body.name,
           institution: body.institution || "",
-          amount: Number(body.amount),
+          amount: sbRound(body.amount),
           notes: body.notes || "",
-          is_default: Boolean(body.section === "bank" && body.is_default),
+          is_default: false,
         })
         .eq("id", id)
         .select()
         .single();
       if (error) throw new Error(error.message);
+      if (makeDefault) {
+        await callRpcOrFallback(
+          "set_default_bank",
+          { p_asset_id: id },
+          async () => {
+            const { error: clearErr } = await sb.from("assets").update({ is_default: false }).eq("section", "bank").neq("id", id);
+            if (clearErr) throw new Error(clearErr.message);
+            const { error: setErr } = await sb.from("assets").update({ is_default: true }).eq("id", id);
+            if (setErr) throw new Error(setErr.message);
+          }
+        );
+      }
       return { asset, ...(await getAssetsSummary()) };
     }
     if (path.startsWith("/api/assets/") && method === "DELETE") {
@@ -435,12 +671,18 @@ window.SupabaseApi = {
     if (path === "/api/debts" && method === "GET") return getDebtsSummary();
     if (path === "/api/debts" && method === "POST") {
       const uid = await getCurrentUserId();
-      const total_due = Number(body.total_due);
-      const roi = Number(body.roi);
-      let months = body.remaining_months ? Number(body.remaining_months) : 60;
-      let emi = body.emi_amount ? Number(body.emi_amount) : computeEmi(total_due, roi, months);
-      if (!body.remaining_months && body.emi_amount) {
-        months = computeMonthsLeft(total_due, roi, emi);
+      const total_due = sbRound(body.total_due);
+      const roi = sbRound(body.roi);
+      const hasMonths = body.remaining_months !== "" && body.remaining_months !== null && body.remaining_months !== undefined;
+      const hasEmi = body.emi_amount !== "" && body.emi_amount !== null && body.emi_amount !== undefined && Number(body.emi_amount) > 0;
+      let months = hasMonths ? Number(body.remaining_months) : 60;
+      let emi = hasEmi ? sbRound(body.emi_amount) : sbComputeEmi(total_due, roi, months);
+      if (!hasMonths && hasEmi) {
+        months = sbComputeMonthsLeft(total_due, roi, emi);
+      }
+      if (total_due <= 0) {
+        months = 0;
+        emi = 0;
       }
       const { data: debt, error } = await sb
         .from("debts")
@@ -461,10 +703,19 @@ window.SupabaseApi = {
     }
     if (path.startsWith("/api/debts/update/") && method === "POST") {
       const id = decodeURIComponent(path.replace("/api/debts/update/", ""));
-      const total_due = Number(body.total_due);
-      const roi = Number(body.roi);
-      const months = body.remaining_months ? Number(body.remaining_months) : 60;
-      const emi = body.emi_amount ? Number(body.emi_amount) : computeEmi(total_due, roi, months);
+      const total_due = sbRound(body.total_due);
+      const roi = sbRound(body.roi);
+      const hasMonths = body.remaining_months !== "" && body.remaining_months !== null && body.remaining_months !== undefined;
+      const hasEmi = body.emi_amount !== "" && body.emi_amount !== null && body.emi_amount !== undefined && Number(body.emi_amount) > 0;
+      let months = hasMonths ? Number(body.remaining_months) : 60;
+      let emi = hasEmi ? sbRound(body.emi_amount) : sbComputeEmi(total_due, roi, months);
+      if (!hasMonths && hasEmi) {
+        months = sbComputeMonthsLeft(total_due, roi, emi);
+      }
+      if (total_due <= 0) {
+        months = 0;
+        emi = 0;
+      }
       const { data: debt, error } = await sb
         .from("debts")
         .update({
@@ -474,6 +725,7 @@ window.SupabaseApi = {
           roi,
           remaining_months: months,
           emi_amount: emi,
+          notes: body.notes !== undefined ? String(body.notes || "") : "",
         })
         .eq("id", id)
         .select()
@@ -481,35 +733,86 @@ window.SupabaseApi = {
       if (error) throw new Error(error.message);
       return { debt, ...(await getDebtsSummary()) };
     }
+    if (path.startsWith("/api/debts/payments/") && method === "DELETE") {
+      const paymentId = decodeURIComponent(path.replace("/api/debts/payments/", ""));
+      await callRpcOrFallback(
+        "delete_debt_payment",
+        { p_payment_id: paymentId },
+        async () => {
+          const { data: pay, error: pErr } = await sb.from("debt_payments").select("*").eq("id", paymentId).single();
+          if (pErr) throw new Error(pErr.message);
+          const { data: debt, error: dErr } = await sb.from("debts").select("*").eq("id", pay.debt_id).maybeSingle();
+          if (dErr) throw new Error(dErr.message);
+          if (debt) {
+            const restoredDue = sbRound(Number(debt.total_due) + Number(pay.amount));
+            const nextMonths = Number(debt.remaining_months) === 0 ? 60 : Number(debt.remaining_months);
+            const nextEmi = Number(debt.emi_amount) === 0 ? sbComputeEmi(restoredDue, Number(debt.roi), nextMonths) : Number(debt.emi_amount);
+            const { error: uErr } = await sb
+              .from("debts")
+              .update({ total_due: restoredDue, remaining_months: nextMonths, emi_amount: nextEmi })
+              .eq("id", debt.id);
+            if (uErr) throw new Error(uErr.message);
+          }
+          const { error: delPayErr } = await sb.from("debt_payments").delete().eq("id", paymentId);
+          if (delPayErr) throw new Error(delPayErr.message);
+          if (pay.expense_tx_id) {
+            const { data: tx } = await sb.from("transactions").select("*").eq("id", pay.expense_tx_id).maybeSingle();
+            if (tx) {
+              if (!tx.deleted_at) await adjustBankBalance(tx.account_id, tx.type, tx.amount, -1);
+              const { error: delTxErr } = await sb.from("transactions").delete().eq("id", tx.id);
+              if (delTxErr) throw new Error(delTxErr.message);
+            }
+          }
+        }
+      );
+      return getDebtsSummary();
+    }
     if (path.startsWith("/api/debts/payments/") && method === "POST") {
       const debtId = decodeURIComponent(path.replace("/api/debts/payments/", ""));
-      const uid = await getCurrentUserId();
-      const amount = Number(body.amount);
-      const { data: debt, error: dErr } = await sb.from("debts").select("*").eq("id", debtId).single();
-      if (dErr) throw new Error(dErr.message);
-
-      const txRes = await this.request("/api/transactions", {
-        method: "POST",
-        body: JSON.stringify({
-          type: "expense",
-          date: body.date,
-          category: "Loan Payment",
-          description: `${debt.name} Payment`,
-          amount,
-          account_id: "",
-        }),
-      });
-
-      await sb.from("debt_payments").insert({
-        user_id: uid,
-        debt_id: debtId,
-        amount,
-        date: body.date,
-        expense_tx_id: txRes.transaction.id,
-      });
-
-      const nextDue = Math.max(0, sbRound(Number(debt.total_due) - amount));
-      await sb.from("debts").update({ total_due: nextDue }).eq("id", debtId);
+      const amount = sbRound(body.amount);
+      await callRpcOrFallback(
+        "record_debt_payment",
+        { p_debt_id: debtId, p_amount: amount, p_date: body.date },
+        async () => {
+          const uid = await getCurrentUserId();
+          const { data: debt, error: dErr } = await sb.from("debts").select("*").eq("id", debtId).single();
+          if (dErr) throw new Error(dErr.message);
+          const currentDue = Number(debt.total_due);
+          if (currentDue <= 0) throw new Error("This loan is already paid off.");
+          if (amount > currentDue) {
+            throw new Error(`Payment cannot exceed remaining principal due (${formatCurrency(currentDue)}).`);
+          }
+          const txRes = await this.request("/api/transactions", {
+            method: "POST",
+            body: JSON.stringify({
+              type: "expense",
+              date: body.date,
+              category: "Loan Payment",
+              description: `${debt.name} Payment`,
+              amount,
+              account_id: "",
+            }),
+          });
+          const { error: pErr } = await sb.from("debt_payments").insert({
+            user_id: uid,
+            debt_id: debtId,
+            amount,
+            date: body.date,
+            expense_tx_id: txRes.transaction.id,
+          });
+          if (pErr) throw new Error(pErr.message);
+          const nextDue = Math.max(0, sbRound(currentDue - amount));
+          const { error: updErr } = await sb
+            .from("debts")
+            .update({
+              total_due: nextDue,
+              emi_amount: nextDue === 0 ? 0 : debt.emi_amount,
+              remaining_months: nextDue === 0 ? 0 : debt.remaining_months,
+            })
+            .eq("id", debtId);
+          if (updErr) throw new Error(updErr.message);
+        }
+      );
       return getDebtsSummary();
     }
     if (path.startsWith("/api/debts/") && method === "DELETE") {
@@ -529,55 +832,100 @@ window.SupabaseApi = {
         user_id: uid,
         name: body.name,
         category: body.category || "Bills",
-        amount: Number(body.amount),
-        due_day: Number(body.due_day || 1),
+        amount: sbRound(body.amount),
+        due_day: Math.max(1, Math.min(31, Number(body.due_day || 1))),
         account_id: body.account_id || "",
         notes: body.notes || "",
       });
       if (error) throw new Error(error.message);
       return getFixedSummary(body.month);
     }
+    if (path.startsWith("/api/fixed/update/") && method === "POST") {
+      const fixedId = decodeURIComponent(path.replace("/api/fixed/update/", ""));
+      const { error } = await sb
+        .from("fixed_expenses")
+        .update({
+          name: body.name,
+          category: body.category || "Bills",
+          amount: sbRound(body.amount),
+          due_day: Math.max(1, Math.min(31, Number(body.due_day || 1))),
+          account_id: body.account_id || "",
+          notes: body.notes || "",
+        })
+        .eq("id", fixedId);
+      if (error) throw new Error(error.message);
+      return getFixedSummary(body.month);
+    }
     if (path.startsWith("/api/fixed/complete/") && method === "POST") {
       const fixedId = decodeURIComponent(path.replace("/api/fixed/complete/", ""));
-      const uid = await getCurrentUserId();
-      const { data: item, error: fErr } = await sb.from("fixed_expenses").select("*").eq("id", fixedId).single();
-      if (fErr) throw new Error(fErr.message);
+      await callRpcOrFallback(
+        "complete_fixed_expense",
+        { p_fixed_id: fixedId, p_month: body.month, p_date: body.date },
+        async () => {
+          const uid = await getCurrentUserId();
+          const { data: item, error: fErr } = await sb.from("fixed_expenses").select("*").eq("id", fixedId).single();
+          if (fErr) throw new Error(fErr.message);
 
-      const txRes = await this.request("/api/transactions", {
-        method: "POST",
-        body: JSON.stringify({
-          type: "expense",
-          date: body.date,
-          category: item.category || "Bills",
-          description: item.name,
-          amount: Number(item.amount),
-          account_id: item.account_id || "",
-        }),
-      });
+          // Insert completion first so duplicate clicks fail fast on unique constraint
+          const { data: comp, error: cErr } = await sb
+            .from("fixed_completions")
+            .insert({ user_id: uid, fixed_id: fixedId, month: body.month })
+            .select()
+            .single();
+          if (cErr) throw new Error(cErr.message);
 
-      const { error: cErr } = await sb.from("fixed_completions").insert({
-        user_id: uid,
-        fixed_id: fixedId,
-        month: body.month,
-        expense_tx_id: txRes.transaction.id,
-      });
-      if (cErr) throw new Error(cErr.message);
+          try {
+            const txRes = await this.request("/api/transactions", {
+              method: "POST",
+              body: JSON.stringify({
+                type: "expense",
+                date: body.date,
+                category: item.category || "Bills",
+                description: item.name,
+                amount: Number(item.amount),
+                account_id: item.account_id || "",
+              }),
+            });
+            const { error: linkErr } = await sb
+              .from("fixed_completions")
+              .update({ expense_tx_id: txRes.transaction.id })
+              .eq("id", comp.id);
+            if (linkErr) throw new Error(linkErr.message);
+          } catch (err) {
+            await sb.from("fixed_completions").delete().eq("id", comp.id);
+            throw err;
+          }
+        }
+      );
       return getFixedSummary(body.month);
     }
     if (path.startsWith("/api/fixed/uncomplete/") && method === "POST") {
       const fixedId = decodeURIComponent(path.replace("/api/fixed/uncomplete/", ""));
-      const { data: comp } = await sb
-        .from("fixed_completions")
-        .select("*")
-        .eq("fixed_id", fixedId)
-        .eq("month", body.month)
-        .maybeSingle();
-      if (comp) {
-        if (comp.expense_tx_id) {
-          await this.request(`/api/transactions/${encodeURIComponent(comp.expense_tx_id)}`, { method: "DELETE" });
+      await callRpcOrFallback(
+        "uncomplete_fixed_expense",
+        { p_fixed_id: fixedId, p_month: body.month },
+        async () => {
+          const { data: comp, error: fErr } = await sb
+            .from("fixed_completions")
+            .select("*")
+            .eq("fixed_id", fixedId)
+            .eq("month", body.month)
+            .maybeSingle();
+          if (fErr) throw new Error(fErr.message);
+          if (comp) {
+            const { error: delCompErr } = await sb.from("fixed_completions").delete().eq("id", comp.id);
+            if (delCompErr) throw new Error(delCompErr.message);
+            if (comp.expense_tx_id) {
+              const { data: tx } = await sb.from("transactions").select("*").eq("id", comp.expense_tx_id).maybeSingle();
+              if (tx) {
+                if (!tx.deleted_at) await adjustBankBalance(tx.account_id, tx.type, tx.amount, -1);
+                const { error: delTxErr } = await sb.from("transactions").delete().eq("id", tx.id);
+                if (delTxErr) throw new Error(delTxErr.message);
+              }
+            }
+          }
         }
-        await sb.from("fixed_completions").delete().eq("id", comp.id);
-      }
+      );
       return getFixedSummary(body.month);
     }
     if (path.startsWith("/api/fixed/") && method === "DELETE") {
@@ -595,7 +943,7 @@ window.SupabaseApi = {
         user_id: uid,
         name: body.name,
         category: body.category || "Shopping",
-        estimated_amount: Number(body.estimated_amount),
+        estimated_amount: sbRound(body.estimated_amount),
         notes: body.notes || "",
       });
       if (error) throw new Error(error.message);
@@ -603,23 +951,31 @@ window.SupabaseApi = {
     }
     if (path.startsWith("/api/wishlist/purchase/") && method === "POST") {
       const id = decodeURIComponent(path.replace("/api/wishlist/purchase/", ""));
-      const { data: item, error } = await sb.from("wishlist_items").select("*").eq("id", id).single();
-      if (error) throw new Error(error.message);
-      const txRes = await this.request("/api/transactions", {
-        method: "POST",
-        body: JSON.stringify({
-          type: "expense",
-          date: body.date,
-          category: item.category || "Shopping",
-          description: item.name,
-          amount: Number(item.estimated_amount),
-          account_id: "",
-        }),
-      });
-      await sb
-        .from("wishlist_items")
-        .update({ purchased: true, purchased_at: body.date, expense_tx_id: txRes.transaction.id })
-        .eq("id", id);
+      await callRpcOrFallback(
+        "purchase_wishlist_item",
+        { p_item_id: id, p_date: body.date },
+        async () => {
+          const { data: item, error } = await sb.from("wishlist_items").select("*").eq("id", id).single();
+          if (error) throw new Error(error.message);
+          if (item.purchased) throw new Error("This item is already marked as purchased.");
+          const txRes = await this.request("/api/transactions", {
+            method: "POST",
+            body: JSON.stringify({
+              type: "expense",
+              date: body.date,
+              category: item.category || "Shopping",
+              description: item.name,
+              amount: Number(item.estimated_amount),
+              account_id: "",
+            }),
+          });
+          const { error: uErr } = await sb
+            .from("wishlist_items")
+            .update({ purchased: true, purchased_at: body.date, expense_tx_id: txRes.transaction.id })
+            .eq("id", id);
+          if (uErr) throw new Error(uErr.message);
+        }
+      );
       return getWishlistSummary();
     }
     if (path.startsWith("/api/wishlist/") && method === "DELETE") {
@@ -665,6 +1021,35 @@ window.SupabaseApi = {
       if (error) throw new Error(error.message);
       return { transaction: inserted, ...(await getJointSummary(body.month || String(body.date || "").slice(0, 7))) };
     }
+    if (path.startsWith("/api/joint/update/") && method === "POST") {
+      const id = decodeURIComponent(path.replace("/api/joint/update/", ""));
+      const txType = String(body.type || "").toLowerCase();
+      if (txType !== "income" && txType !== "expense") {
+        throw new Error("Joint account entries must be 'income' or 'expense'.");
+      }
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error("Amount must be greater than zero.");
+      }
+      const description = String(body.description || "").trim();
+      if (!description) throw new Error("Description is required.");
+
+      const { data: updated, error } = await sb
+        .from("joint_transactions")
+        .update({
+          date: body.date,
+          type: txType,
+          category: String(body.category || "Other").trim() || "Other",
+          description,
+          amount: sbRound(amount),
+        })
+        .eq("id", id)
+        .is("deleted_at", null)
+        .select()
+        .single();
+      if (error) throw new Error(error.message);
+      return { transaction: updated, ...(await getJointSummary(body.month || String(body.date || "").slice(0, 7))) };
+    }
     if (path === "/api/joint/budget" && method === "POST") {
       const membership = await getJointMembership();
       if (!membership) throw new Error("No joint account linked to this user.");
@@ -677,16 +1062,42 @@ window.SupabaseApi = {
         if (!Number.isFinite(b) || b < 0) throw new Error("Invalid monthly budget.");
         updates.monthly_budget = sbRound(b);
       }
-      const { error } = await sb
-        .from("households")
-        .update(updates)
-        .eq("id", membership.household.id);
-      if (error) throw new Error(error.message);
+      if (Object.keys(updates).length) {
+        const { error } = await sb
+          .from("households")
+          .update(updates)
+          .eq("id", membership.household.id);
+        if (error) throw new Error(error.message);
+      }
+      if (body.display_name !== undefined) {
+        const { error: mErr } = await sb
+          .from("household_members")
+          .update({ display_name: String(body.display_name || "").trim() })
+          .eq("household_id", membership.household.id)
+          .eq("user_id", membership.user_id);
+        if (mErr) throw new Error(mErr.message);
+      }
       return getJointSummary(body.month);
     }
     if (path === "/api/joint/undo" && method === "POST") {
-      if (!lastDeletedJointTxId) throw new Error("No deleted joint entries to undo.");
-      return this.request(`/api/joint/restore/${encodeURIComponent(lastDeletedJointTxId)}`, {
+      let targetId = lastDeletedJointTxId;
+      if (!targetId) {
+        const membership = await getJointMembership();
+        if (membership) {
+          const { data: latest, error } = await sb
+            .from("joint_transactions")
+            .select("id")
+            .eq("household_id", membership.household.id)
+            .not("deleted_at", "is", null)
+            .order("deleted_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (error) throw new Error(error.message);
+          targetId = latest ? latest.id : null;
+        }
+      }
+      if (!targetId) throw new Error("No deleted joint entries to undo.");
+      return this.request(`/api/joint/restore/${encodeURIComponent(targetId)}`, {
         method: "POST",
         body: JSON.stringify({ month: body.month }),
       });
@@ -731,34 +1142,65 @@ window.SupabaseApi = {
   },
 };
 
-function exportJointCsv(transactions) {
-  const headers = ["id", "date", "type", "category", "description", "amount", "added_by_name"];
-  const escapeCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = [
-    headers.join(","),
-    ...(transactions || []).map((t) => headers.map((h) => escapeCsv(t[h])).join(",")),
-  ];
-  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `joint_account_${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+function sbEscapeCsv(v) {
+  if (typeof sanitizeCsvCell === "function") return sanitizeCsvCell(v);
+  let str = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
+  return `"${str.replace(/"/g, '""')}"`;
 }
 
-function exportTransactionsCsv(transactions) {
-  const headers = ["id", "date", "type", "category", "description", "amount", "account_id"];
-  const escapeCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = [
-    headers.join(","),
-    ...(transactions || []).map((t) => headers.map((h) => escapeCsv(t[h])).join(",")),
-  ];
-  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+function triggerCsvDownload(csvContent, filename) {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `transactions_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportJointCsv(transactions) {
+  const list = transactions || [];
+  if (!list.length) {
+    if (typeof showToast === "function") showToast("No joint entries to export", true);
+    return false;
+  }
+  const headers = ["id", "date", "type", "category", "description", "amount", "added_by_name"];
+  const rows = [
+    headers.join(","),
+    ...list.map((t) => headers.map((h) => sbEscapeCsv(t[h])).join(",")),
+  ];
+  triggerCsvDownload(rows.join("\n"), `joint_account_${sbLocalTodayIso()}.csv`);
+  return true;
+}
+
+function exportTransactionsCsv(transactions, bankAccounts = null) {
+  const list = transactions || [];
+  if (!list.length) {
+    if (typeof showToast === "function") showToast("No transactions to export", true);
+    return false;
+  }
+  const acctMap = new Map(
+    (bankAccounts || (window.AppStore && window.AppStore.txData && window.AppStore.txData.bank_accounts) || []).map(
+      (b) => [String(b.id), b.name]
+    )
+  );
+  const headers = ["id", "date", "type", "category", "description", "amount", "account"];
+  const rows = [
+    headers.join(","),
+    ...list.map((t) => {
+      const acctName = !t.account_id
+        ? ""
+        : t.account_id === "cash"
+        ? "Cash"
+        : acctMap.get(String(t.account_id)) || t.account_id;
+      const values = [t.id, t.date, t.type, t.category, t.description, t.amount, acctName];
+      return values.map(sbEscapeCsv).join(",");
+    }),
+  ];
+  triggerCsvDownload(rows.join("\n"), `transactions_${sbLocalTodayIso()}.csv`);
+  return true;
 }
