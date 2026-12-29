@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -74,8 +74,8 @@
 
       <div class="space-switcher-wrap">
         <div class="segmented space-switcher" role="tablist" aria-label="Switch account space">
-          <button type="button" class="segmented-btn active" data-space="personal">👤 Personal</button>
-          <button type="button" class="segmented-btn" data-space="joint">🏠 Joint Account</button>
+          <button type="button" class="segmented-btn active" role="tab" aria-selected="true" data-space="personal">👤 Personal</button>
+          <button type="button" class="segmented-btn" role="tab" aria-selected="false" data-space="joint">🏠 Joint Account</button>
         </div>
       </div>
 

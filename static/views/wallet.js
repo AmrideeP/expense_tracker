@@ -257,11 +257,34 @@ async function renderDebtTab(subview) {
               <span class="badge">Interest/mo: ${formatCurrency(d.monthly_interest)}</span>
               ${d.emi_warning ? `<span class="badge badge-warning">EMI ≤ Interest</span>` : ""}
             </div>
+            ${d.notes ? `<div class="entity-sub">${escapeHtml(d.notes)}</div>` : ""}
             <div class="entity-actions">
               <button type="button" class="btn btn-primary btn-sm" data-pay-debt="${escapeHtml(d.id)}">+ Record Payment</button>
               <button type="button" class="btn btn-secondary btn-sm" data-edit-debt="${escapeHtml(d.id)}">Edit</button>
               <button type="button" class="btn btn-danger btn-sm" data-del-debt="${escapeHtml(d.id)}">Delete</button>
             </div>
+            ${
+              Array.isArray(d.payments) && d.payments.length
+                ? `
+                  <details class="debt-history">
+                    <summary>Payment history (${d.payments.length})</summary>
+                    <div class="debt-history-list">
+                      ${d.payments
+                        .map(
+                          (p) => `
+                        <div class="debt-history-row">
+                          <span>${escapeHtml(formatFriendlyDate(p.date))}</span>
+                          <span class="tabular" style="font-weight:700;">${formatCurrency(p.amount)}</span>
+                          <button type="button" class="link-btn" style="color:var(--expense);font-size:0.76rem;padding:2px 4px;" data-del-debt-pay="${escapeHtml(p.id)}">Undo</button>
+                        </div>
+                      `
+                        )
+                        .join("")}
+                    </div>
+                  </details>
+                `
+                : ""
+            }
           </div>
         `
             )
@@ -281,6 +304,22 @@ async function renderDebtTab(subview) {
     btn.addEventListener("click", () => {
       const d = debts.find((x) => String(x.id) === btn.getAttribute("data-pay-debt"));
       if (d) openDebtPaymentSheet(d);
+    });
+  });
+  subview.querySelectorAll("[data-del-debt-pay]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const payId = btn.getAttribute("data-del-debt-pay");
+      openConfirmSheet(
+        "Reverse Loan Payment?",
+        "This restores the loan principal and removes the linked expense transaction.",
+        "Reverse Payment",
+        async () => {
+          await apiFetch(`/api/debts/payments/${encodeURIComponent(payId)}`, { method: "DELETE" });
+          await AppStore.refreshTransactions();
+          renderWalletView(document.getElementById("app-view"));
+          showToast("Loan payment reversed");
+        }
+      );
     });
   });
   subview.querySelectorAll("[data-del-debt]").forEach((btn) => {
@@ -323,12 +362,16 @@ function openDebtSheet(existing = null) {
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
             <label class="field-label" for="df-months">Months Left</label>
-            <input class="input tabular" id="df-months" type="number" min="1" value="${existing ? existing.remaining_months : "60"}" />
+            <input class="input tabular" id="df-months" type="number" min="0" value="${existing ? existing.remaining_months : "60"}" />
           </div>
           <div>
             <label class="field-label" for="df-emi">EMI (₹, optional)</label>
             <input class="input tabular" id="df-emi" inputmode="decimal" value="${existing ? formatIndianInput(String(existing.emi_amount)) : ""}" placeholder="Auto" />
           </div>
+        </div>
+        <div>
+          <label class="field-label" for="df-notes">Notes</label>
+          <input class="input" id="df-notes" value="${escapeHtml(existing?.notes || "")}" placeholder="Optional" />
         </div>
         <button type="submit" class="btn btn-primary btn-block">${isEdit ? "Save Loan" : "Add Loan"}</button>
       </form>
@@ -358,7 +401,7 @@ function openDebtSheet(existing = null) {
       e.preventDefault();
       const total_due = parseIndianNumber(dueEl.value);
       const emiVal = emiEl.value.trim() ? parseIndianNumber(emiEl.value) : "";
-      if (!Number.isFinite(total_due) || total_due <= 0) {
+      if (!Number.isFinite(total_due) || (isEdit ? total_due < 0 : total_due <= 0)) {
         showToast("Enter a valid amount due", true);
         return;
       }
@@ -369,6 +412,7 @@ function openDebtSheet(existing = null) {
         roi: Number(body.querySelector("#df-roi").value),
         remaining_months: body.querySelector("#df-months").value.trim(),
         emi_amount: emiVal,
+        notes: body.querySelector("#df-notes").value.trim(),
       };
       try {
         const url = isEdit ? `/api/debts/update/${encodeURIComponent(existing.id)}` : "/api/debts";
@@ -438,9 +482,9 @@ async function renderFixedTab(subview) {
 
   subview.innerHTML = `
     <div class="month-switcher">
-      <button type="button" class="month-arrow" id="fix-prev-month">‹</button>
+      <button type="button" class="month-arrow" id="fix-prev-month" aria-label="Previous month">‹</button>
       <span class="month-label-btn">${escapeHtml(formatMonthLabel(mk))}</span>
-      <button type="button" class="month-arrow" id="fix-next-month">›</button>
+      <button type="button" class="month-arrow" id="fix-next-month" aria-label="Next month">›</button>
     </div>
 
     <section class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
@@ -470,16 +514,18 @@ async function renderFixedTab(subview) {
                     <div>
                       <div class="entity-title">
                         ${escapeHtml(item.name)}
-                        ${isDone ? `<span class="badge badge-income" style="margin-left:6px;">Paid</span>` : `<span class="badge badge-warning" style="margin-left:6px;">Due ${item.due_day}th</span>`}
+                        ${isDone ? `<span class="badge badge-income" style="margin-left:6px;">Paid</span>` : `<span class="badge badge-warning" style="margin-left:6px;">Due ${ordinalDay(item.due_day)}</span>`}
                       </div>
                       <div class="entity-sub">${escapeHtml(item.category)}${item.account_id ? ` · ${escapeHtml(AppStore.getAccountName(item.account_id))}` : ""}</div>
                     </div>
                     <div class="entity-amount tabular">${formatCurrency(item.amount)}</div>
                   </div>
+                  ${item.notes ? `<div class="entity-sub">${escapeHtml(item.notes)}</div>` : ""}
                   <div class="entity-actions">
                     <button type="button" class="btn ${isDone ? "btn-secondary" : "btn-primary"} btn-sm" data-toggle-fixed="${escapeHtml(item.id)}" data-done="${isDone ? "1" : "0"}">
                       ${isDone ? "Undo Paid" : "✓ Mark Paid"}
                     </button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-edit-fixed="${escapeHtml(item.id)}">Edit</button>
                     <button type="button" class="btn btn-danger btn-sm" data-del-fixed="${escapeHtml(item.id)}">Delete</button>
                   </div>
                 </div>
@@ -500,17 +546,27 @@ async function renderFixedTab(subview) {
   });
   subview.querySelector("#add-fixed-btn")?.addEventListener("click", () => openFixedSheet(mk));
 
+  subview.querySelectorAll("[data-edit-fixed]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-edit-fixed");
+      const item = items.find((x) => String(x.id) === String(id));
+      if (item) openFixedSheet(mk, item);
+    });
+  });
+
   subview.querySelectorAll("[data-toggle-fixed]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-toggle-fixed");
       const isDone = btn.getAttribute("data-done") === "1";
+      const item = items.find((x) => String(x.id) === String(id));
+      const txDate = defaultDateForFixedMonth(mk, item ? item.due_day : 1);
       try {
         const endpoint = isDone
           ? `/api/fixed/uncomplete/${encodeURIComponent(id)}`
           : `/api/fixed/complete/${encodeURIComponent(id)}`;
         await apiFetch(endpoint, {
           method: "POST",
-          body: JSON.stringify({ month: mk, date: getLocalTodayIso() }),
+          body: JSON.stringify({ month: mk, date: txDate }),
         });
         await AppStore.refreshTransactions();
         renderWalletView(document.getElementById("app-view"));
@@ -535,38 +591,43 @@ async function renderFixedTab(subview) {
   });
 }
 
-function openFixedSheet(monthKey) {
+function openFixedSheet(monthKey, existing = null) {
+  const isEdit = Boolean(existing);
   const banks = (AppStore.txData && AppStore.txData.bank_accounts) || [];
-  openSheet("Add Recurring Bill", (body) => {
+  openSheet(isEdit ? "Edit Recurring Bill" : "Add Recurring Bill", (body) => {
     body.innerHTML = `
       <form id="fixed-form" class="form-stack">
         <div>
           <label class="field-label" for="ff-name">Bill Name</label>
-          <input class="input" id="ff-name" required placeholder="e.g. House Rent, Broadband" />
+          <input class="input" id="ff-name" required value="${escapeHtml(existing?.name || "")}" placeholder="e.g. House Rent, Broadband" />
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
             <label class="field-label" for="ff-amount">Amount (₹)</label>
-            <input class="input tabular" id="ff-amount" required inputmode="decimal" placeholder="0.00" />
+            <input class="input tabular" id="ff-amount" required inputmode="decimal" value="${existing ? formatIndianInput(String(existing.amount)) : ""}" placeholder="0.00" />
           </div>
           <div>
             <label class="field-label" for="ff-due">Due Day (1-31)</label>
-            <input class="input tabular" id="ff-due" type="number" min="1" max="31" value="5" />
+            <input class="input tabular" id="ff-due" type="number" min="1" max="31" value="${existing ? existing.due_day : "5"}" />
           </div>
         </div>
         <div>
           <label class="field-label" for="ff-cat">Category</label>
-          <input class="input" id="ff-cat" value="Bills" />
+          <input class="input" id="ff-cat" value="${escapeHtml(existing?.category || "Bills")}" />
         </div>
         <div>
           <label class="field-label" for="ff-acct">Account</label>
           <select class="select" id="ff-acct">
-            <option value="">Default Account</option>
-            <option value="cash">Cash</option>
-            ${banks.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join("")}
+            <option value="" ${!existing?.account_id ? "selected" : ""}>Default Account</option>
+            <option value="cash" ${existing?.account_id === "cash" ? "selected" : ""}>Cash</option>
+            ${banks.map((b) => `<option value="${escapeHtml(b.id)}" ${String(existing?.account_id) === String(b.id) ? "selected" : ""}>${escapeHtml(b.name)}</option>`).join("")}
           </select>
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Save Bill</button>
+        <div>
+          <label class="field-label" for="ff-notes">Notes</label>
+          <input class="input" id="ff-notes" value="${escapeHtml(existing?.notes || "")}" placeholder="Optional" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">${isEdit ? "Save Changes" : "Save Bill"}</button>
       </form>
     `;
     const amtEl = body.querySelector("#ff-amount");
@@ -580,7 +641,8 @@ function openFixedSheet(monthKey) {
         return;
       }
       try {
-        await apiFetch("/api/fixed", {
+        const url = isEdit ? `/api/fixed/update/${encodeURIComponent(existing.id)}` : "/api/fixed";
+        await apiFetch(url, {
           method: "POST",
           body: JSON.stringify({
             name: body.querySelector("#ff-name").value.trim(),
@@ -588,12 +650,13 @@ function openFixedSheet(monthKey) {
             due_day: body.querySelector("#ff-due").value,
             category: body.querySelector("#ff-cat").value.trim() || "Bills",
             account_id: body.querySelector("#ff-acct").value,
+            notes: body.querySelector("#ff-notes").value.trim(),
             month: monthKey,
           }),
         });
         closeSheet();
         renderWalletView(document.getElementById("app-view"));
-        showToast("Fixed bill added");
+        showToast(isEdit ? "Fixed bill updated" : "Fixed bill added");
       } catch (err) {
         showToast(err.message, true);
       }

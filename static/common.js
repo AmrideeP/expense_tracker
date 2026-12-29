@@ -1,5 +1,4 @@
 /* Shared utilities, state store, and UI helpers for Mobile Expense Tracker */
-/* Verified with Vercel CI */
 
 const MONTH_NAMES = [
   "January",
@@ -139,6 +138,71 @@ function formatMonthLabel(monthKey) {
   return `${MONTH_NAMES[mIdx] || mStr} ${yStr}`;
 }
 
+function formatShortMonthLabel(monthKey) {
+  if (!monthKey || monthKey === "all") return "All Time";
+  const [yStr, mStr] = monthKey.split("-");
+  const mIdx = Number(mStr) - 1;
+  return `${SHORT_MONTH_NAMES[mIdx] || mStr} ${yStr}`;
+}
+
+function nextMonthStartIso(monthKey) {
+  const [yStr, mStr] = String(monthKey || "").split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!y || m < 1 || m > 12) return "";
+  const ny = m === 12 ? y + 1 : y;
+  const nm = m === 12 ? 1 : m + 1;
+  return `${ny}-${String(nm).padStart(2, "0")}-01`;
+}
+
+function defaultDateForFixedMonth(monthKey, dueDay) {
+  const todayIso = getLocalTodayIso();
+  if (monthKey === todayIso.slice(0, 7)) return todayIso;
+  const [yStr, mStr] = String(monthKey || todayIso.slice(0, 7)).split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const lastDay = new Date(y, m, 0).getDate();
+  const clamped = Math.max(1, Math.min(lastDay, Number(dueDay) || 1));
+  return `${y}-${String(m).padStart(2, "0")}-${String(clamped).padStart(2, "0")}`;
+}
+
+function ordinalDay(day) {
+  const n = Number(day);
+  if (!Number.isFinite(n)) return String(day ?? "");
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  const mod10 = n % 10;
+  if (mod10 === 1) return `${n}st`;
+  if (mod10 === 2) return `${n}nd`;
+  if (mod10 === 3) return `${n}rd`;
+  return `${n}th`;
+}
+
+function sanitizeCsvCell(value) {
+  let str = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function computeEmi(principal, annualRoi, months) {
+  if (principal <= 0 || months <= 0) return 0;
+  const r = annualRoi / 12 / 100;
+  if (r === 0) return roundMoney(principal / months);
+  const factor = Math.pow(1 + r, months);
+  return roundMoney((principal * r * factor) / (factor - 1));
+}
+
+function computeMonthsLeft(principal, annualRoi, emi) {
+  if (principal <= 0 || emi <= 0) return 0;
+  const r = annualRoi / 12 / 100;
+  if (r === 0) return Math.max(1, Math.ceil(principal / emi - 1e-9));
+  if (emi <= principal * r) return 999;
+  const months = -Math.log(1 - (principal * r) / emi) / Math.log(1 + r);
+  return Math.max(1, Math.ceil(months - 1e-9));
+}
+
 function formatFriendlyDate(dateStr) {
   if (!dateStr) return "";
   const today = getLocalTodayIso();
@@ -154,13 +218,17 @@ function roundMoney(value) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 }
 
+const CURRENCY_FORMATTER = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const INTEGER_FORMATTER = new Intl.NumberFormat("en-IN");
+
 function formatCurrency(value) {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number(value || 0));
+  return CURRENCY_FORMATTER.format(Number(value || 0));
 }
 
 function escapeHtml(text) {
@@ -194,7 +262,7 @@ function formatIndianInput(rawValue) {
 
   intPart = intPart.replace(/^0+(?=\d)/, "");
   const formattedInt = intPart
-    ? new Intl.NumberFormat("en-IN").format(BigInt(intPart))
+    ? INTEGER_FORMATTER.format(BigInt(intPart))
     : dotIdx >= 0
     ? "0"
     : "";
@@ -294,12 +362,18 @@ function showToast(message, isError = false, action = null) {
 }
 
 /* Bottom Sheet Controller */
+let lastSheetTriggerEl = null;
+
 function openSheet(title, renderFn) {
   hideToast();
   const backdrop = document.getElementById("sheet-backdrop");
   const titleEl = document.getElementById("sheet-title");
   const bodyEl = document.getElementById("sheet-body");
   if (!backdrop || !titleEl || !bodyEl) return;
+
+  if (backdrop.hidden) {
+    lastSheetTriggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
 
   titleEl.textContent = title;
   bodyEl.innerHTML = "";
@@ -316,10 +390,14 @@ function openSheet(title, renderFn) {
 function closeSheet() {
   const backdrop = document.getElementById("sheet-backdrop");
   const bodyEl = document.getElementById("sheet-body");
-  if (!backdrop) return;
+  if (!backdrop || backdrop.hidden) return;
   backdrop.hidden = true;
   if (bodyEl) bodyEl.innerHTML = "";
   document.body.style.overflow = "";
+  if (lastSheetTriggerEl && document.body.contains(lastSheetTriggerEl)) {
+    lastSheetTriggerEl.focus();
+  }
+  lastSheetTriggerEl = null;
 }
 
 /* Central App Store */
@@ -334,8 +412,14 @@ const AppStore = {
   debtsData: null,
   fixedData: null,
   wishlistData: null,
-  profile: { name: "", updated_at: "" },
-  monthlyBudget: 0,
+  profile: { name: "", monthly_budget: 0, updated_at: "" },
+  get monthlyBudget() {
+    return Number((this.profile && this.profile.monthly_budget) || 0);
+  },
+  set monthlyBudget(val) {
+    if (!this.profile) this.profile = { name: "", monthly_budget: 0, updated_at: "" };
+    this.profile.monthly_budget = Number(val || 0);
+  },
 
   async loadCore() {
     const [txData, profile] = await Promise.all([
@@ -387,3 +471,4 @@ const AppStore = {
     return found ? found.name : "Bank";
   },
 };
+window.AppStore = AppStore;

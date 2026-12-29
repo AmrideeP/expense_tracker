@@ -79,7 +79,30 @@ function renderStatsView(container) {
     }
   }
 
-  // Daily spending bar chart (last 7 active days or Mon-Sun of current week)
+  // 6-Month Income vs Expense Trend (ending at selected month or current month)
+  const trendEndMonth = monthKey === "all" ? getCurrentMonthKey() : monthKey;
+  const trendMonths = [];
+  for (let i = 5; i >= 0; i--) {
+    const mk = shiftMonthKey(trendEndMonth, -i);
+    const inc = roundMoney(
+      allTx.filter((t) => t.type === "income" && String(t.date || "").startsWith(mk)).reduce((s, t) => s + Number(t.amount), 0)
+    );
+    const exp = roundMoney(
+      allTx.filter((t) => t.type === "expense" && String(t.date || "").startsWith(mk)).reduce((s, t) => s + Number(t.amount), 0)
+    );
+    trendMonths.push({
+      mk,
+      label: SHORT_MONTH_NAMES[Number(mk.split("-")[1]) - 1] || mk,
+      income: inc,
+      expense: exp,
+      isSelected: mk === trendEndMonth,
+    });
+  }
+  const maxTrend = Math.max(...trendMonths.flatMap((m) => [m.income, m.expense]), 1);
+  const savingsRate =
+    totalIncome > 0 ? Math.round(((totalIncome - totalExpenses) / totalIncome) * 100) : null;
+
+  // Daily spending bar chart (rolling last 7 days)
   const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const dailyBars = [];
   const baseDate = new Date();
@@ -171,7 +194,39 @@ function renderStatsView(container) {
 
     <section class="card">
       <div class="section-header">
-        <h2 class="section-title">Last 7 Days Spending</h2>
+        <h2 class="section-title">6-Month Trend</h2>
+        ${
+          savingsRate !== null
+            ? `<span class="badge ${savingsRate >= 0 ? "badge-income" : "badge-expense"}">Savings: ${savingsRate}%</span>`
+            : `<span class="badge">Income vs Expense</span>`
+        }
+      </div>
+      <div class="trend-chart">
+        ${trendMonths
+          .map((m) => {
+            const incPct = m.income > 0 ? Math.max(4, Math.round((m.income / maxTrend) * 100)) : 2;
+            const expPct = m.expense > 0 ? Math.max(4, Math.round((m.expense / maxTrend) * 100)) : 2;
+            return `
+              <div class="trend-col" title="${formatShortMonthLabel(m.mk)}: +${formatCurrency(m.income)} / -${formatCurrency(m.expense)}">
+                <div class="trend-pair">
+                  <div class="trend-bar income" style="height:${incPct}%;${m.income === 0 ? "opacity:0.2;" : ""}"></div>
+                  <div class="trend-bar expense" style="height:${expPct}%;${m.expense === 0 ? "opacity:0.2;" : ""}"></div>
+                </div>
+                <span class="bar-label" style="${m.isSelected ? "color:var(--text);font-weight:700;" : ""}">${m.label}</span>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+      <div style="display:flex;justify-content:center;gap:14px;margin-top:8px;font-size:0.74rem;color:var(--muted);">
+        <span><span class="dot" style="display:inline-block;background:var(--income);margin-right:5px;"></span>Income</span>
+        <span><span class="dot" style="display:inline-block;background:var(--expense);margin-right:5px;"></span>Expenses</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-header">
+        <h2 class="section-title">Last 7 Days (Rolling)</h2>
         <span class="badge">${formatCurrency(dailyBars.reduce((s, b) => s + b.value, 0))}</span>
       </div>
       <div class="bar-chart">

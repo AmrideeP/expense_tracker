@@ -25,7 +25,9 @@ function syncSpaceUi() {
   const isJoint = AppStore.activeSpace === "joint";
   document.body.classList.toggle("space-joint", isJoint);
   document.querySelectorAll("[data-space]").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-space") === AppStore.activeSpace);
+    const active = btn.getAttribute("data-space") === AppStore.activeSpace;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
   });
 }
 
@@ -84,7 +86,12 @@ function updateHeader() {
 
 function navigateTo(route, updateHash = true) {
   let target = route || "home";
-  if (target === "joint") {
+  if (target === "joint-stats") {
+    AppStore.activeSpace = "joint";
+    localStorage.setItem("active_space", "joint");
+    syncSpaceUi();
+    target = "stats";
+  } else if (target === "joint") {
     AppStore.activeSpace = "joint";
     localStorage.setItem("active_space", "joint");
     syncSpaceUi();
@@ -208,7 +215,10 @@ function openProfileSheet() {
     });
 
     body.querySelector("#prof-export-btn").addEventListener("click", () => {
-      exportTransactionsCsv((AppStore.txData && AppStore.txData.transactions) || []);
+      exportTransactionsCsv(
+        (AppStore.txData && AppStore.txData.transactions) || [],
+        (AppStore.txData && AppStore.txData.bank_accounts) || []
+      );
       showToast("CSV exported");
     });
 
@@ -231,10 +241,8 @@ function openProfileSheet() {
 
     body.querySelector("#prof-signout-btn").addEventListener("click", async () => {
       await window.supabaseClient.auth.signOut();
-      AppStore.monthlyBudget = 0;
       AppStore.jointData = null;
       AppStore.profile = { name: "", monthly_budget: 0, updated_at: "" };
-      localStorage.removeItem("monthly_budget");
       closeSheet();
       showAuthScreen();
     });
@@ -255,8 +263,6 @@ function openProfileSheet() {
           body: JSON.stringify({ name, monthly_budget: budgetNum > 0 ? roundMoney(budgetNum) : 0 }),
         });
         AppStore.profile = res;
-        AppStore.monthlyBudget = Number(res.monthly_budget || 0);
-        localStorage.setItem("monthly_budget", String(AppStore.monthlyBudget));
         closeSheet();
         renderCurrentRoute();
         showToast("Settings saved");
@@ -267,18 +273,33 @@ function openProfileSheet() {
   });
 }
 
-/* ==================== ADD TRANSACTION BOTTOM SHEET ==================== */
-function openAddTransactionSheet(initialType = "expense") {
+/* ==================== ADD / EDIT TRANSACTION BOTTOM SHEET ==================== */
+function openAddTransactionSheet(initialType = "expense", existing = null) {
+  const isEdit = Boolean(existing);
   const data = AppStore.txData || {};
   const banks = data.bank_accounts || [];
   const defaultAccountId = data.default_account_id || (banks[0] ? String(banks[0].id) : "cash");
 
-  let txType = initialType;
-  let selectedCategory = txType === "income" ? "Salary" : txType === "withdrawal" ? "Cash" : "Food";
-  let selectedAccount = txType === "withdrawal" ? "" : defaultAccountId || "cash";
-  let selectedDate = getLocalTodayIso();
+  let txType = isEdit ? existing.type : initialType;
+  let selectedCategory = isEdit
+    ? existing.category || "Other"
+    : txType === "income"
+    ? "Salary"
+    : txType === "withdrawal"
+    ? "Cash"
+    : "Food";
+  let selectedAccount = isEdit
+    ? existing.type === "withdrawal"
+      ? ""
+      : existing.account_id || defaultAccountId || "cash"
+    : txType === "withdrawal"
+    ? ""
+    : defaultAccountId || "cash";
+  let selectedDate = isEdit ? existing.date || getLocalTodayIso() : getLocalTodayIso();
+  let descriptionDraft = isEdit ? existing.description || "" : "";
+  let amountDraft = isEdit ? formatIndianInput(String(existing.amount || "")) : "";
 
-  openSheet("Add Transaction", (body) => {
+  openSheet(isEdit ? "Edit Transaction" : "Add Transaction", (body) => {
     function renderSheetContent() {
       const cats =
         txType === "income"
@@ -293,9 +314,9 @@ function openAddTransactionSheet(initialType = "expense") {
       body.innerHTML = `
         <form id="add-tx-form" class="form-stack">
           <div class="segmented" role="tablist">
-            <button type="button" class="segmented-btn ${txType === "expense" ? "active" : ""}" data-txtype="expense">Expense</button>
-            <button type="button" class="segmented-btn ${txType === "income" ? "active" : ""}" data-txtype="income">Income</button>
-            <button type="button" class="segmented-btn ${txType === "withdrawal" ? "active" : ""}" data-txtype="withdrawal">Cash</button>
+            <button type="button" class="segmented-btn ${txType === "expense" ? "active" : ""}" role="tab" aria-selected="${txType === "expense"}" data-txtype="expense">Expense</button>
+            <button type="button" class="segmented-btn ${txType === "income" ? "active" : ""}" role="tab" aria-selected="${txType === "income"}" data-txtype="income">Income</button>
+            <button type="button" class="segmented-btn ${txType === "withdrawal" ? "active" : ""}" role="tab" aria-selected="${txType === "withdrawal"}" data-txtype="withdrawal">Cash</button>
           </div>
 
           <div class="amount-hero-wrap">
@@ -306,6 +327,7 @@ function openAddTransactionSheet(initialType = "expense") {
                 inputmode="decimal"
                 id="tx-amount-input"
                 class="amount-hero-input"
+                value="${escapeHtml(amountDraft)}"
                 placeholder="0.00"
                 required
                 autocomplete="off"
@@ -349,6 +371,7 @@ function openAddTransactionSheet(initialType = "expense") {
               type="text"
               class="input"
               id="tx-desc-input"
+              value="${escapeHtml(descriptionDraft)}"
               placeholder="${txType === "withdrawal" ? "e.g. ATM Withdrawal" : "What was this for?"}"
               required
             />
@@ -388,14 +411,21 @@ function openAddTransactionSheet(initialType = "expense") {
           </div>
 
           <button type="submit" class="btn btn-primary btn-block" id="tx-submit-btn">
-            Add ${txType === "income" ? "Income" : txType === "withdrawal" ? "Cash Withdrawal" : "Expense"}
+            ${isEdit ? "Save Changes" : `Add ${txType === "income" ? "Income" : txType === "withdrawal" ? "Cash Withdrawal" : "Expense"}`}
           </button>
         </form>
       `;
 
       const amtInput = body.querySelector("#tx-amount-input");
+      const descInput = body.querySelector("#tx-desc-input");
       attachIndianCommaFormatter(amtInput);
-      setTimeout(() => amtInput?.focus(), 60);
+      amtInput?.addEventListener("input", (e) => {
+        amountDraft = e.target.value;
+      });
+      descInput?.addEventListener("input", (e) => {
+        descriptionDraft = e.target.value;
+      });
+      if (!isEdit) setTimeout(() => amtInput?.focus(), 60);
 
       body.querySelectorAll("[data-txtype]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -411,7 +441,8 @@ function openAddTransactionSheet(initialType = "expense") {
         btn.addEventListener("click", () => {
           const delta = Number(btn.getAttribute("data-add-amt"));
           const current = parseIndianNumber(amtInput.value) || 0;
-          amtInput.value = formatIndianInput(String(roundMoney(current + delta)));
+          amountDraft = formatIndianInput(String(roundMoney(current + delta)));
+          amtInput.value = amountDraft;
         });
       });
 
@@ -461,30 +492,49 @@ function openAddTransactionSheet(initialType = "expense") {
           return;
         }
         const category = body.querySelector("#tx-cat-custom").value.trim() || "Other";
-        const description = body.querySelector("#tx-desc-input").value.trim();
+        const description = descInput.value.trim();
         if (!description) {
           showToast("Description is required", true);
           return;
         }
+        const entryDate = dateInput.value || getLocalTodayIso();
 
         const submitBtn = body.querySelector("#tx-submit-btn");
         submitBtn.disabled = true;
         try {
-          const res = await apiFetch("/api/transactions", {
+          const url = isEdit
+            ? `/api/transactions/update/${encodeURIComponent(existing.id)}`
+            : "/api/transactions";
+          const res = await apiFetch(url, {
             method: "POST",
             body: JSON.stringify({
               type: txType,
               amount,
               category,
               description,
-              date: dateInput.value || getLocalTodayIso(),
+              date: entryDate,
               account_id: txType === "withdrawal" ? "" : selectedAccount,
             }),
           });
           AppStore.txData = res;
           closeSheet();
           renderCurrentRoute();
-          showToast("Transaction added!");
+          const entryMonth = entryDate.slice(0, 7);
+          if (AppStore.selectedMonth !== "all" && entryMonth && entryMonth !== AppStore.selectedMonth) {
+            showToast(
+              isEdit ? `Saved in ${formatMonthLabel(entryMonth)}` : `Added to ${formatMonthLabel(entryMonth)}`,
+              false,
+              {
+                label: "View",
+                onClick: () => {
+                  AppStore.selectedMonth = entryMonth;
+                  renderCurrentRoute();
+                },
+              }
+            );
+          } else {
+            showToast(isEdit ? "Transaction updated!" : "Transaction added!");
+          }
         } catch (err) {
           showToast(err.message, true);
           submitBtn.disabled = false;
@@ -582,8 +632,6 @@ async function showAppShell() {
         name: googleName,
       };
     }
-    AppStore.monthlyBudget = Number((AppStore.profile && AppStore.profile.monthly_budget) || 0);
-    localStorage.setItem("monthly_budget", String(AppStore.monthlyBudget));
     const initialHash = window.location.hash.replace(/^#/, "") || "home";
     navigateTo(initialHash, false);
   } catch (err) {
@@ -615,6 +663,12 @@ async function bootstrapApp() {
   document.getElementById("sheet-close-btn")?.addEventListener("click", closeSheet);
   document.getElementById("sheet-backdrop")?.addEventListener("click", (e) => {
     if (e.target.id === "sheet-backdrop") closeSheet();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const backdrop = document.getElementById("sheet-backdrop");
+      if (backdrop && !backdrop.hidden) closeSheet();
+    }
   });
 
   document.querySelectorAll(".nav-item[data-route]").forEach((btn) => {
