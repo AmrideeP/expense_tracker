@@ -856,3 +856,11 @@ async function bootstrapApp() {
 }
 
 document.addEventListener("DOMContentLoaded", bootstrapApp);
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Ignore SW registration failures (e.g. restricted browsing modes)
+    });
+  });
+}
