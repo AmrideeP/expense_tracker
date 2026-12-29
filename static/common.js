@@ -123,6 +123,44 @@ function getCurrentMonthKey() {
   return getLocalTodayIso().slice(0, 7);
 }
 
+const MONTH_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function isValidMonthKey(value) {
+  return MONTH_KEY_RE.test(String(value || "").trim());
+}
+
+function getTxCycleMonth(tx) {
+  if (tx && isValidMonthKey(tx.cycle_month)) {
+    return String(tx.cycle_month).trim();
+  }
+  return String((tx && tx.date) || "").slice(0, 7);
+}
+
+function normalizeCycleMonthOverride(dateIso, cycleMonth) {
+  const cm = String(cycleMonth || "").trim();
+  if (!isValidMonthKey(cm)) return null;
+  const dateMonth = String(dateIso || "").slice(0, 7);
+  return cm === dateMonth ? null : cm;
+}
+
+function defaultCycleMonthForDate(dateIso, activeCycleMonth) {
+  const dateMonth = String(dateIso || "").slice(0, 7);
+  if (!isValidMonthKey(activeCycleMonth) || !isValidMonthKey(dateMonth)) {
+    return dateMonth;
+  }
+  const active = String(activeCycleMonth).trim();
+  // Auto-assign dates from the immediately preceding month (e.g. Dec 30-31 -> Jan 2027)
+  // without dragging older backfilled receipts into the active cycle.
+  if (dateMonth === active || dateMonth === shiftMonthKey(active, -1)) {
+    return active;
+  }
+  return dateMonth;
+}
+
+function isSalaryCategory(type, category) {
+  return type === "income" && String(category || "").trim().toLowerCase() === "salary";
+}
+
 function shiftMonthKey(monthKey, delta) {
   const [yStr, mStr] = String(monthKey || getCurrentMonthKey()).split("-");
   const date = new Date(Number(yStr), Number(mStr) - 1 + delta, 1);
@@ -412,18 +450,26 @@ const AppStore = {
   debtsData: null,
   fixedData: null,
   wishlistData: null,
-  profile: { name: "", monthly_budget: 0, updated_at: "" },
+  profile: { name: "", monthly_budget: 0, active_cycle_month: "", updated_at: "" },
+  get activeCycleMonth() {
+    const val = String((this.profile && this.profile.active_cycle_month) || "").trim();
+    return isValidMonthKey(val) ? val : "";
+  },
   get monthlyBudget() {
     return Number((this.profile && this.profile.monthly_budget) || 0);
   },
   set monthlyBudget(val) {
-    if (!this.profile) this.profile = { name: "", monthly_budget: 0, updated_at: "" };
+    if (!this.profile) this.profile = { name: "", monthly_budget: 0, active_cycle_month: "", updated_at: "" };
     this.profile.monthly_budget = Number(val || 0);
   },
 
   async loadProfile() {
-    const profile = await apiFetch("/api/profile").catch(() => ({ name: "", monthly_budget: 0 }));
-    this.profile = profile || { name: "", monthly_budget: 0 };
+    const profile = await apiFetch("/api/profile").catch(() => ({
+      name: "",
+      monthly_budget: 0,
+      active_cycle_month: "",
+    }));
+    this.profile = profile || { name: "", monthly_budget: 0, active_cycle_month: "" };
     return this.profile;
   },
 

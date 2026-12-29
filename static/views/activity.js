@@ -15,7 +15,7 @@ function getActivityFilteredList() {
   const periodTx =
     monthKey === "all"
       ? allTx
-      : allTx.filter((t) => String(t.date || "").startsWith(monthKey));
+      : allTx.filter((t) => getTxCycleMonth(t) === monthKey);
 
   const query = ActivityState.search.trim().toLowerCase();
 

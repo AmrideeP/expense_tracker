@@ -12,7 +12,7 @@ function renderStatsView(container) {
   const periodTx =
     monthKey === "all"
       ? allTx
-      : allTx.filter((t) => String(t.date || "").startsWith(monthKey));
+      : allTx.filter((t) => getTxCycleMonth(t) === monthKey);
 
   const totalIncome = roundMoney(periodTx.filter((t) => t.type === "income").reduce((s, t) => s + Number(t.amount), 0));
   const totalExpenses = roundMoney(periodTx.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0));
@@ -85,10 +85,10 @@ function renderStatsView(container) {
   for (let i = 5; i >= 0; i--) {
     const mk = shiftMonthKey(trendEndMonth, -i);
     const inc = roundMoney(
-      allTx.filter((t) => t.type === "income" && String(t.date || "").startsWith(mk)).reduce((s, t) => s + Number(t.amount), 0)
+      allTx.filter((t) => t.type === "income" && getTxCycleMonth(t) === mk).reduce((s, t) => s + Number(t.amount), 0)
     );
     const exp = roundMoney(
-      allTx.filter((t) => t.type === "expense" && String(t.date || "").startsWith(mk)).reduce((s, t) => s + Number(t.amount), 0)
+      allTx.filter((t) => t.type === "expense" && getTxCycleMonth(t) === mk).reduce((s, t) => s + Number(t.amount), 0)
     );
     trendMonths.push({
       mk,
