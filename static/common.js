@@ -312,6 +312,20 @@ function computeMonthsLeft(principal, annualRoi, emi) {
   return Math.max(1, Math.ceil(months - 1e-9));
 }
 
+function getDebtPaymentPreset(debt, mode) {
+  const totalDue = roundMoney(Math.max(0, Number((debt && debt.total_due) || 0)));
+  const emi = roundMoney(Math.max(0, Number((debt && debt.emi_amount) || 0)));
+  const interest =
+    debt && debt.monthly_interest !== undefined && debt.monthly_interest !== null
+      ? roundMoney(Math.max(0, Number(debt.monthly_interest)))
+      : roundMoney(Math.max(0, totalDue * (Number((debt && debt.roi) || 0) / 12 / 100)));
+
+  if (mode === "emi") return emi > 0 ? emi : null;
+  if (mode === "custom") return interest > 0 ? interest : null;
+  if (mode === "full") return totalDue > 0 ? totalDue : null;
+  return null;
+}
+
 function formatFriendlyDate(dateStr) {
   if (!dateStr) return "";
   const today = getLocalTodayIso();

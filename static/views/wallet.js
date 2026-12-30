@@ -259,10 +259,15 @@ function openAssetSheet(section, existing = null) {
 
 /* ==================== DEBT TAB ==================== */
 async function renderDebtTab(subview) {
-  const data = await AppStore.loadDebts();
+  const [data] = await Promise.all([
+    AppStore.loadDebts(),
+    AppStore.ensurePersonalLoaded(),
+  ]);
   const debts = data.debts || [];
   const totalDue = Number(data.total_due || 0);
   const totalEmi = Number(data.total_emi || 0);
+  const txList = (AppStore.txData && AppStore.txData.transactions) || [];
+  const txById = new Map(txList.map((t) => [String(t.id), t]));
 
   subview.innerHTML = `
     <section class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
@@ -312,15 +317,17 @@ async function renderDebtTab(subview) {
                     <summary>Payment history (${d.payments.length})</summary>
                     <div class="debt-history-list">
                       ${d.payments
-                        .map(
-                          (p) => `
+                        .map((p) => {
+                          const linkedTx = p.expense_tx_id ? txById.get(String(p.expense_tx_id)) : null;
+                          const acctLabel = linkedTx ? AppStore.getAccountName(linkedTx.account_id) : "";
+                          return `
                         <div class="debt-history-row">
-                          <span>${escapeHtml(formatFriendlyDate(p.date))}</span>
+                          <span>${escapeHtml(formatFriendlyDate(p.date))}${acctLabel ? ` · ${escapeHtml(acctLabel)}` : ""}</span>
                           <span class="tabular" style="font-weight:700;">${formatCurrency(p.amount)}</span>
                           <button type="button" class="link-btn" style="color:var(--expense);font-size:0.76rem;padding:2px 4px;" data-del-debt-pay="${escapeHtml(p.id)}">Undo</button>
                         </div>
-                      `
-                        )
+                      `;
+                        })
                         .join("")}
                     </div>
                   </details>
@@ -470,29 +477,130 @@ function openDebtSheet(existing = null) {
 }
 
 function openDebtPaymentSheet(debt) {
+  const banks = sortBankAccounts(AppStore.txData && AppStore.txData.bank_accounts);
+  const hasMultipleBanks = banks.length > 1;
+  const totalDue = roundMoney(Math.max(0, Number(debt.total_due || 0)));
+  const emiAmount = roundMoney(Math.max(0, Number(debt.emi_amount || 0)));
+  const monthlyInterest =
+    debt.monthly_interest !== undefined && debt.monthly_interest !== null
+      ? roundMoney(Math.max(0, Number(debt.monthly_interest)))
+      : roundMoney(Math.max(0, totalDue * (Number(debt.roi || 0) / 12 / 100)));
+  let selectedMode = emiAmount > 0 ? "emi" : "custom";
+
   openSheet(`Pay ${debt.name}`, (body) => {
+    const initialVal = getDebtPaymentPreset(debt, selectedMode);
     body.innerHTML = `
       <form id="debt-pay-form" class="form-stack">
-        <div class="entity-sub">Remaining balance: <strong class="tabular">${formatCurrency(debt.total_due)}</strong></div>
+        <div class="entity-sub">Remaining balance: <strong class="tabular">${formatCurrency(totalDue)}</strong></div>
+        <div class="segmented" role="tablist" aria-label="Payment type">
+          <button type="button" class="segmented-btn ${selectedMode === "emi" ? "active" : ""}" role="tab" aria-selected="${selectedMode === "emi"}" data-pay-mode="emi">Pay EMI</button>
+          <button type="button" class="segmented-btn ${selectedMode === "custom" ? "active" : ""}" role="tab" aria-selected="${selectedMode === "custom"}" data-pay-mode="custom">Pay Custom</button>
+          <button type="button" class="segmented-btn ${selectedMode === "full" ? "active" : ""}" role="tab" aria-selected="${selectedMode === "full"}" data-pay-mode="full">Pay Full</button>
+        </div>
         <div>
           <label class="field-label" for="dp-amount">Payment Amount (₹)</label>
-          <input class="input tabular" id="dp-amount" required inputmode="decimal" value="${formatIndianInput(String(debt.emi_amount || ""))}" />
+          <input class="input tabular" id="dp-amount" required inputmode="decimal" value="${initialVal !== null ? formatIndianInput(String(initialVal)) : ""}" placeholder="0.00" />
+          <div id="dp-mode-hint" class="entity-sub" style="margin-top:6px;"></div>
+        </div>
+        <div>
+          <label class="field-label" for="dp-acct">Deduct From Account</label>
+          <select class="select" id="dp-acct" required>
+            ${
+              hasMultipleBanks
+                ? `<option value="" disabled selected>Select bank account…</option>`
+                : ""
+            }
+            ${banks
+              .map(
+                (b, idx) =>
+                  `<option value="${escapeHtml(b.id)}" ${!hasMultipleBanks && idx === 0 ? "selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(formatCurrency(b.amount))})</option>`
+              )
+              .join("")}
+            <option value="cash" ${banks.length === 0 ? "selected" : ""}>Cash</option>
+          </select>
         </div>
         <div>
           <label class="field-label" for="dp-date">Date</label>
           <input class="input" id="dp-date" type="date" required value="${getLocalTodayIso()}" />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Record Payment & Log Expense</button>
+        <button type="submit" class="btn btn-primary btn-block" id="dp-submit-btn">Record Payment & Log Expense</button>
       </form>
     `;
     const amtEl = body.querySelector("#dp-amount");
+    const acctEl = body.querySelector("#dp-acct");
+    const hintEl = body.querySelector("#dp-mode-hint");
+    const modeBtns = body.querySelectorAll("[data-pay-mode]");
     attachIndianCommaFormatter(amtEl);
+
+    function syncModeUi(mode) {
+      selectedMode = mode;
+      modeBtns.forEach((btn) => {
+        const isActive = btn.getAttribute("data-pay-mode") === mode;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", String(isActive));
+      });
+      if (mode === "emi") {
+        if (emiAmount <= 0) {
+          hintEl.style.color = "";
+          hintEl.textContent = "No EMI set for this loan — enter an amount or choose Pay Custom / Pay Full.";
+        } else if (emiAmount > totalDue) {
+          hintEl.style.color = "var(--expense)";
+          hintEl.textContent = `Described EMI (${formatCurrency(emiAmount)}) exceeds remaining principal (${formatCurrency(totalDue)}). Use Pay Full or lower the amount.`;
+        } else {
+          hintEl.style.color = "";
+          hintEl.textContent = `Described EMI: ${formatCurrency(emiAmount)}`;
+        }
+      } else if (mode === "custom") {
+        hintEl.style.color = "";
+        hintEl.textContent =
+          monthlyInterest > 0
+            ? `Est. monthly interest: ${formatCurrency(monthlyInterest)} — edit as needed`
+            : `No monthly interest (${debt.roi || 0}% ROI) — enter a custom amount`;
+      } else {
+        hintEl.style.color = "";
+        hintEl.textContent = `Pays off full remaining principal: ${formatCurrency(totalDue)}`;
+      }
+    }
+
+    syncModeUi(selectedMode);
+
+    modeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.getAttribute("data-pay-mode");
+        const preset = getDebtPaymentPreset(debt, mode);
+        amtEl.value = preset !== null ? formatIndianInput(String(preset)) : "";
+        syncModeUi(mode);
+        if (mode === "custom") {
+          amtEl.focus();
+          amtEl.select();
+        }
+      });
+    });
+
+    amtEl.addEventListener("input", () => {
+      if (selectedMode !== "custom") {
+        const typed = parseIndianNumber(amtEl.value);
+        const preset = getDebtPaymentPreset(debt, selectedMode);
+        if (preset === null || !Number.isFinite(typed) || roundMoney(typed) !== preset) {
+          syncModeUi("custom");
+        }
+      }
+    });
 
     body.querySelector("#debt-pay-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const amount = parseIndianNumber(amtEl.value);
+      const account_id = String(acctEl.value || "").trim();
       if (!Number.isFinite(amount) || amount <= 0) {
         showToast("Enter a valid payment amount", true);
+        return;
+      }
+      if (amount > totalDue) {
+        showToast(`Payment cannot exceed remaining principal (${formatCurrency(totalDue)})`, true);
+        return;
+      }
+      if (!account_id) {
+        showToast("Select the account to deduct from", true);
         return;
       }
       try {
@@ -501,6 +609,7 @@ function openDebtPaymentSheet(debt) {
           body: JSON.stringify({
             amount,
             date: body.querySelector("#dp-date").value,
+            account_id,
           }),
         });
         closeSheet();
