@@ -267,3 +267,20 @@ describe("getFabAction", () => {
     assert.equal(h.getFabAction("personal", "wallet", "wishlist").action, "wishlist");
   });
 });
+
+describe("getDebtPaymentPreset", () => {
+  it("populates EMI, monthly interest (custom), and full remaining due", () => {
+    const carLoan = { total_due: 1279619, roi: 8.35, emi_amount: 23082 };
+    assert.equal(h.getDebtPaymentPreset(carLoan, "emi"), 23082);
+    assert.equal(h.getDebtPaymentPreset(carLoan, "custom"), 8904.02);
+    assert.equal(h.getDebtPaymentPreset(carLoan, "full"), 1279619);
+
+    const withServerInterest = { total_due: 100000, roi: 0, emi_amount: 5000, monthly_interest: 1250.5 };
+    assert.equal(h.getDebtPaymentPreset(withServerInterest, "custom"), 1250.5);
+
+    const zeroRoi = { total_due: 17000, roi: 0, emi_amount: 0, monthly_interest: 0 };
+    assert.equal(h.getDebtPaymentPreset(zeroRoi, "emi"), null);
+    assert.equal(h.getDebtPaymentPreset(zeroRoi, "custom"), null);
+    assert.equal(h.getDebtPaymentPreset(zeroRoi, "full"), 17000);
+  });
+});
