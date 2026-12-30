@@ -171,6 +171,19 @@ function sortBankAccounts(accounts) {
   );
 }
 
+function getFabAction(activeSpace, route, walletTab) {
+  if (activeSpace === "joint") {
+    return { action: "joint-tx", label: "Add joint entry" };
+  }
+  if (route === "wallet") {
+    if (walletTab === "assets") return { action: "asset", label: "Add asset" };
+    if (walletTab === "debt") return { action: "debt", label: "Add loan" };
+    if (walletTab === "fixed") return { action: "fixed", label: "Add recurring bill" };
+    if (walletTab === "wishlist") return { action: "wishlist", label: "Add wishlist item" };
+  }
+  return { action: "transaction", label: "Add transaction" };
+}
+
 function computeMonthRolloverSummary(transactions, monthKey) {
   const allTx = Array.isArray(transactions) ? transactions : [];
   const isAll = !monthKey || monthKey === "all" || !isValidMonthKey(monthKey);

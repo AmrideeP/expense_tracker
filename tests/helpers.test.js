@@ -253,3 +253,17 @@ describe("bank transfer handling", () => {
     assert.equal(meta.emoji, "⇄");
   });
 });
+
+describe("getFabAction", () => {
+  it("maps the floating add button to the active page and wallet tab", () => {
+    assert.equal(h.getFabAction("joint", "home", "assets").action, "joint-tx");
+    assert.equal(h.getFabAction("joint", "stats", "debt").action, "joint-tx");
+    assert.equal(h.getFabAction("personal", "home", "assets").action, "transaction");
+    assert.equal(h.getFabAction("personal", "activity", "debt").action, "transaction");
+    assert.equal(h.getFabAction("personal", "stats", "wishlist").action, "transaction");
+    assert.equal(h.getFabAction("personal", "wallet", "assets").action, "asset");
+    assert.equal(h.getFabAction("personal", "wallet", "debt").action, "debt");
+    assert.equal(h.getFabAction("personal", "wallet", "fixed").action, "fixed");
+    assert.equal(h.getFabAction("personal", "wallet", "wishlist").action, "wishlist");
+  });
+});

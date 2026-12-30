@@ -21,6 +21,14 @@ function initTheme() {
   }
 }
 
+function updateFabButton() {
+  const fab = document.getElementById("fab-add-btn");
+  if (!fab) return;
+  const { label } = getFabAction(AppStore.activeSpace, AppStore.route, AppStore.walletTab);
+  fab.setAttribute("aria-label", label);
+  fab.setAttribute("title", label);
+}
+
 function syncSpaceUi() {
   const isJoint = AppStore.activeSpace === "joint";
   document.body.classList.toggle("space-joint", isJoint);
@@ -29,6 +37,7 @@ function syncSpaceUi() {
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", active ? "true" : "false");
   });
+  updateFabButton();
 }
 
 function setSpace(space) {
@@ -1000,8 +1009,21 @@ async function bootstrapApp() {
 
   document.getElementById("profile-btn")?.addEventListener("click", openProfileSheet);
   document.getElementById("fab-add-btn")?.addEventListener("click", () => {
-    if (AppStore.activeSpace === "joint") openAddJointTransactionSheet("expense");
-    else openAddTransactionSheet("expense");
+    const { action } = getFabAction(AppStore.activeSpace, AppStore.route, AppStore.walletTab);
+    if (action === "joint-tx") {
+      openAddJointTransactionSheet("expense");
+    } else if (action === "asset") {
+      openAssetSheet("asset");
+    } else if (action === "debt") {
+      openDebtSheet();
+    } else if (action === "fixed") {
+      const mk = AppStore.selectedMonth === "all" ? getCurrentMonthKey() : AppStore.selectedMonth;
+      openFixedSheet(mk);
+    } else if (action === "wishlist") {
+      openWishlistSheet();
+    } else {
+      openAddTransactionSheet("expense");
+    }
   });
 
   document.querySelectorAll("[data-space]").forEach((btn) => {
