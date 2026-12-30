@@ -93,6 +93,9 @@ function getCategoryMeta(category, type = "expense") {
   if (lower.includes("loan") || lower.includes("emi") || lower.includes("debt")) {
     return { name: category, emoji: "💳", color: "#ef4444", bg: "rgba(239, 68, 68, 0.14)" };
   }
+  if (type === "transfer") {
+    return { name: category || "Transfer", emoji: "⇄", color: "#6366f1", bg: "rgba(99, 102, 241, 0.14)" };
+  }
   if (type === "withdrawal" || lower.includes("cash")) {
     return { name: category || "Cash", emoji: "💵", color: "#f59e0b", bg: "rgba(245, 158, 11, 0.15)" };
   }
@@ -159,6 +162,13 @@ function defaultCycleMonthForDate(dateIso, activeCycleMonth) {
 
 function isSalaryCategory(type, category) {
   return type === "income" && String(category || "").trim().toLowerCase() === "salary";
+}
+
+function sortBankAccounts(accounts) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  return [...list].sort(
+    (a, b) => Number(Boolean(b && b.is_default)) - Number(Boolean(a && a.is_default))
+  );
 }
 
 function computeMonthRolloverSummary(transactions, monthKey) {

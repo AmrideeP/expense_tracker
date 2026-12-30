@@ -454,7 +454,10 @@ class CSVStore:
             rows = self._read_rows_unlocked()
             deleted_rows = self._read_deleted_unlocked()
             assets = self._read_assets_unlocked()
-            bank_accounts = [a for a in assets if a["section"] == "bank"]
+            bank_accounts = sorted(
+            (a for a in assets if a["section"] == "bank"),
+            key=lambda a: not bool(a.get("is_default")),
+        )
             default_account_id = next(
                 (str(a["id"]) for a in bank_accounts if a.get("is_default")), ""
             )
@@ -1422,7 +1425,10 @@ class CSVStore:
     def _assets_summary_unlocked(
         self, items: list[dict[str, object]]
     ) -> dict[str, object]:
-        bank_accounts = [i for i in items if i["section"] == "bank"]
+        bank_accounts = sorted(
+            (i for i in items if i["section"] == "bank"),
+            key=lambda i: not bool(i.get("is_default")),
+        )
         investments = [i for i in items if i["section"] == "asset"]
         default_account_id = next(
             (str(i["id"]) for i in bank_accounts if i.get("is_default")), ""
@@ -1661,7 +1667,10 @@ class CSVStore:
         if completions is None:
             completions = self._read_fixed_completions_unlocked()
         assets = self._read_assets_unlocked()
-        bank_accounts = [a for a in assets if a["section"] == "bank"]
+        bank_accounts = sorted(
+            (a for a in assets if a["section"] == "bank"),
+            key=lambda a: not bool(a.get("is_default")),
+        )
         default_account_id = self._get_default_bank_id_unlocked(assets)
 
         month_map = {

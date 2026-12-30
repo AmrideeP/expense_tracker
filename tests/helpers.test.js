@@ -208,3 +208,48 @@ describe("computeMonthRolloverSummary", () => {
     assert.equal(all.periodTx.length, 4);
   });
 });
+
+describe("sortBankAccounts", () => {
+  it("places default bank account first while preserving relative order", () => {
+    const accounts = [
+      { id: "1", name: "ICICI", is_default: false },
+      { id: "2", name: "HDFC", is_default: true },
+      { id: "3", name: "SBI", is_default: false },
+    ];
+    const sorted = h.sortBankAccounts(accounts);
+    assert.deepEqual(
+      Array.from(sorted.map((a) => a.name)),
+      ["HDFC", "ICICI", "SBI"]
+    );
+    // Does not mutate input array
+    assert.deepEqual(
+      accounts.map((a) => a.name),
+      ["ICICI", "HDFC", "SBI"]
+    );
+  });
+
+  it("handles empty or null input safely", () => {
+    assert.equal(h.sortBankAccounts(null).length, 0);
+    assert.equal(h.sortBankAccounts([]).length, 0);
+  });
+});
+
+describe("bank transfer handling", () => {
+  it("excludes transfer entries from income, expenses, rollover, and closing balance", () => {
+    const txs = [
+      { date: "2026-12-30", type: "income", amount: 1459 },
+      { date: "2026-12-31", type: "transfer", amount: 1000 },
+      { date: "2027-01-01", type: "income", amount: 50000 },
+      { date: "2027-01-02", type: "transfer", amount: 25000 },
+      { date: "2027-01-05", type: "expense", amount: 20000 },
+    ];
+    const jan = h.computeMonthRolloverSummary(txs, "2027-01");
+    assert.equal(jan.opening_rollover, 1459);
+    assert.equal(jan.income, 50000);
+    assert.equal(jan.expenses, 20000);
+    assert.equal(jan.closing_balance, 31459);
+
+    const meta = h.getCategoryMeta("Transfer", "transfer");
+    assert.equal(meta.emoji, "⇄");
+  });
+});

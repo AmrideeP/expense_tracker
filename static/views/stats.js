@@ -22,6 +22,7 @@ function renderStatsView(container) {
       { key: "expense", name: "Expenses", color: "#ef4444", emoji: "💸" },
       { key: "income", name: "Income", color: "#10b981", emoji: "💰" },
       { key: "withdrawal", name: "Cash Withdrawals", color: "#f59e0b", emoji: "💵" },
+      { key: "transfer", name: "Bank Transfers", color: "#6366f1", emoji: "⇄" },
     ];
     items = typeDefs
       .map((td) => {

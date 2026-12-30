@@ -185,6 +185,19 @@ async function assertTxNotLinked(txId) {
   }
 }
 
+async function applyTxBankBalance(txType, accountId, toAccountId, amount, multiplier) {
+  if (txType === "transfer") {
+    const amt = Number(amount) * multiplier;
+    if (!amt || !accountId || !toAccountId || accountId === "cash" || toAccountId === "cash" || accountId === toAccountId) {
+      return;
+    }
+    await adjustBankBalance(accountId, "expense", amount, multiplier);
+    await adjustBankBalance(toAccountId, "income", amount, multiplier);
+    return;
+  }
+  await adjustBankBalance(accountId, txType, amount, multiplier);
+}
+
 async function resolveAccountId(txType, rawAccountId) {
   if (txType === "withdrawal") return "";
   const trimmed = String(rawAccountId || "").trim();
@@ -204,7 +217,12 @@ async function getTransactionsSummary() {
   maybePurgeExpiredTrash();
   const [{ data: allTx, error: txErr }, { data: banks, error: bankErr }] = await Promise.all([
     sb.from("transactions").select("*").order("date", { ascending: false }).order("created_at", { ascending: false }),
-    sb.from("assets").select("*").eq("section", "bank").order("created_at", { ascending: false }),
+    sb
+      .from("assets")
+      .select("*")
+      .eq("section", "bank")
+      .order("is_default", { ascending: false })
+      .order("created_at", { ascending: false }),
   ]);
   if (txErr) throw new Error(txErr.message);
   if (bankErr) throw new Error(bankErr.message);
@@ -213,12 +231,16 @@ async function getTransactionsSummary() {
   const deleted = (allTx || [])
     .filter((t) => Boolean(t.deleted_at))
     .sort((a, b) => String(b.deleted_at || "").localeCompare(String(a.deleted_at || "")));
-  const bankAccounts = banks || [];
+  const bankAccounts =
+    typeof sortBankAccounts === "function"
+      ? sortBankAccounts(banks)
+      : [...(banks || [])].sort((a, b) => Number(Boolean(b && b.is_default)) - Number(Boolean(a && a.is_default)));
   const defaultAcct = bankAccounts.find((b) => b.is_default);
 
   const total_income = sbRound(active.filter((t) => t.type === "income").reduce((s, t) => s + Number(t.amount), 0));
   const total_expenses = sbRound(active.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0));
   const total_withdrawals = sbRound(active.filter((t) => t.type === "withdrawal").reduce((s, t) => s + Number(t.amount), 0));
+  const total_transfers = sbRound(active.filter((t) => t.type === "transfer").reduce((s, t) => s + Number(t.amount), 0));
 
   return {
     transactions: active,
@@ -229,6 +251,7 @@ async function getTransactionsSummary() {
     total_income,
     total_expenses,
     total_withdrawals,
+    total_transfers,
     net_balance: sbRound(total_income - total_expenses),
   };
 }
@@ -242,7 +265,11 @@ async function getAssetsSummary() {
   if (dErr) throw new Error(dErr.message);
 
   const list = items || [];
-  const bank_accounts = list.filter((i) => i.section === "bank");
+  const rawBanks = list.filter((i) => i.section === "bank");
+  const bank_accounts =
+    typeof sortBankAccounts === "function"
+      ? sortBankAccounts(rawBanks)
+      : [...rawBanks].sort((a, b) => Number(Boolean(b && b.is_default)) - Number(Boolean(a && a.is_default)));
   const investments = list.filter((i) => i.section === "asset");
   const defaultAcct = bank_accounts.find((b) => b.is_default);
   const bank_total = sbRound(bank_accounts.reduce((s, i) => s + Number(i.amount), 0));
@@ -557,40 +584,58 @@ window.SupabaseApi = {
       return getTransactionsSummary();
     }
     if (path === "/api/transactions" && method === "POST") {
+      const txType = String(body.type || "").toLowerCase();
+      const isTransfer = txType === "transfer";
       const dateMonth = String(body.date || "").slice(0, 7);
       const rawCycle = String(body.cycle_month || "").trim();
       const cycleMonth =
-        /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
+        !isTransfer && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
+      const fromAccountId = txType === "withdrawal" ? "" : String(body.account_id || "");
+      const toAccountId = isTransfer ? String(body.to_account_id || "") : "";
+      const category = isTransfer ? "Transfer" : body.category || "Other";
+      const description = isTransfer
+        ? String(body.description || "").trim() || "Fund Transfer"
+        : body.description;
+      if (isTransfer) {
+        if (!fromAccountId || !toAccountId || fromAccountId === "cash" || toAccountId === "cash") {
+          throw new Error("Select both source and destination bank accounts.");
+        }
+        if (fromAccountId === toAccountId) {
+          throw new Error("Source and destination bank accounts must be different.");
+        }
+      }
       const inserted = await callRpcOrFallback(
         "create_transaction",
         {
           p_date: body.date,
-          p_type: body.type,
-          p_category: body.category || "Other",
-          p_description: body.description,
+          p_type: txType,
+          p_category: category,
+          p_description: description,
           p_amount: Number(body.amount),
-          p_account_id: body.type === "withdrawal" ? "" : String(body.account_id || ""),
+          p_account_id: fromAccountId,
           p_cycle_month: cycleMonth,
+          p_to_account_id: toAccountId,
         },
         async () => {
           const uid = await getCurrentUserId();
-          const accountId = await resolveAccountId(body.type, body.account_id);
+          const accountId = isTransfer ? fromAccountId : await resolveAccountId(txType, body.account_id);
           const { data, error } = await sb
             .from("transactions")
             .insert({
               user_id: uid,
               date: body.date,
-              type: body.type,
-              category: body.category || "Other",
-              description: body.description,
+              type: txType,
+              category,
+              description,
               amount: sbRound(body.amount),
               account_id: accountId,
+              to_account_id: toAccountId,
               cycle_month: cycleMonth,
             })
             .select()
             .single();
           if (error) throw new Error(error.message);
-          await adjustBankBalance(accountId, body.type, body.amount, 1);
+          await applyTxBankBalance(txType, accountId, toAccountId, body.amount, 1);
           return data;
         }
       );
@@ -598,21 +643,38 @@ window.SupabaseApi = {
     }
     if (path.startsWith("/api/transactions/update/") && method === "POST") {
       const txId = decodeURIComponent(path.replace("/api/transactions/update/", ""));
+      const txType = String(body.type || "").toLowerCase();
+      const isTransfer = txType === "transfer";
       const dateMonth = String(body.date || "").slice(0, 7);
       const rawCycle = String(body.cycle_month || "").trim();
       const cycleMonth =
-        /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
+        !isTransfer && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
+      const fromAccountId = txType === "withdrawal" ? "" : String(body.account_id || "");
+      const toAccountId = isTransfer ? String(body.to_account_id || "") : "";
+      const category = isTransfer ? "Transfer" : body.category || "Other";
+      const description = isTransfer
+        ? String(body.description || "").trim() || "Fund Transfer"
+        : body.description;
+      if (isTransfer) {
+        if (!fromAccountId || !toAccountId || fromAccountId === "cash" || toAccountId === "cash") {
+          throw new Error("Select both source and destination bank accounts.");
+        }
+        if (fromAccountId === toAccountId) {
+          throw new Error("Source and destination bank accounts must be different.");
+        }
+      }
       const updated = await callRpcOrFallback(
         "update_transaction",
         {
           p_id: txId,
           p_date: body.date,
-          p_type: body.type,
-          p_category: body.category || "Other",
-          p_description: body.description,
+          p_type: txType,
+          p_category: category,
+          p_description: description,
           p_amount: Number(body.amount),
-          p_account_id: body.type === "withdrawal" ? "" : String(body.account_id || ""),
+          p_account_id: fromAccountId,
           p_cycle_month: cycleMonth,
+          p_to_account_id: toAccountId,
         },
         async () => {
           await assertTxNotLinked(txId);
@@ -623,27 +685,28 @@ window.SupabaseApi = {
             .is("deleted_at", null)
             .single();
           if (oldErr) throw new Error(oldErr.message);
-          const accountId = await resolveAccountId(body.type, body.account_id);
-          await adjustBankBalance(oldTx.account_id, oldTx.type, oldTx.amount, -1);
+          const accountId = isTransfer ? fromAccountId : await resolveAccountId(txType, body.account_id);
+          await applyTxBankBalance(oldTx.type, oldTx.account_id, oldTx.to_account_id, oldTx.amount, -1);
           const { data: nextTx, error: updErr } = await sb
             .from("transactions")
             .update({
               date: body.date,
-              type: body.type,
-              category: body.category || "Other",
-              description: body.description,
+              type: txType,
+              category,
+              description,
               amount: sbRound(body.amount),
               account_id: accountId,
+              to_account_id: toAccountId,
               cycle_month: cycleMonth,
             })
             .eq("id", txId)
             .select()
             .single();
           if (updErr) {
-            await adjustBankBalance(oldTx.account_id, oldTx.type, oldTx.amount, 1);
+            await applyTxBankBalance(oldTx.type, oldTx.account_id, oldTx.to_account_id, oldTx.amount, 1);
             throw new Error(updErr.message);
           }
-          await adjustBankBalance(accountId, body.type, body.amount, 1);
+          await applyTxBankBalance(txType, accountId, toAccountId, body.amount, 1);
           return nextTx;
         }
       );
@@ -679,7 +742,7 @@ window.SupabaseApi = {
             .select()
             .single();
           if (error) throw new Error(error.message);
-          await adjustBankBalance(data.account_id, data.type, data.amount, 1);
+          await applyTxBankBalance(data.type, data.account_id, data.to_account_id, data.amount, 1);
           return data;
         }
       );
@@ -729,7 +792,7 @@ window.SupabaseApi = {
             .select();
           if (error) throw new Error(error.message);
           for (const r of rows || []) {
-            await adjustBankBalance(r.account_id, r.type, r.amount, -1);
+            await applyTxBankBalance(r.type, r.account_id, r.to_account_id, r.amount, -1);
           }
           return (rows || []).length;
         }
@@ -751,7 +814,7 @@ window.SupabaseApi = {
             .select()
             .single();
           if (error) throw new Error(error.message);
-          await adjustBankBalance(data.account_id, data.type, data.amount, -1);
+          await applyTxBankBalance(data.type, data.account_id, data.to_account_id, data.amount, -1);
           return data;
         }
       );
@@ -1365,11 +1428,14 @@ function exportTransactionsCsv(transactions, bankAccounts = null) {
   const rows = [
     headers.join(","),
     ...list.map((t) => {
-      const acctName = !t.account_id
-        ? ""
-        : t.account_id === "cash"
-        ? "Cash"
-        : acctMap.get(String(t.account_id)) || t.account_id;
+      const acctName =
+        t.type === "transfer"
+          ? `${acctMap.get(String(t.account_id)) || t.account_id} → ${acctMap.get(String(t.to_account_id)) || t.to_account_id}`
+          : !t.account_id
+          ? ""
+          : t.account_id === "cash"
+          ? "Cash"
+          : acctMap.get(String(t.account_id)) || t.account_id;
       const values = [
         t.id,
         t.date,

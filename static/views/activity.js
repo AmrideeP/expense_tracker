@@ -26,10 +26,12 @@ function getActivityFilteredList() {
   if (query) {
     listItems = listItems.filter((t) => {
       const acct = AppStore.getAccountName(t.account_id).toLowerCase();
+      const toAcct = t.to_account_id ? AppStore.getAccountName(t.to_account_id).toLowerCase() : "";
       return (
         String(t.description || "").toLowerCase().includes(query) ||
         String(t.category || "").toLowerCase().includes(query) ||
-        acct.includes(query)
+        acct.includes(query) ||
+        toAcct.includes(query)
       );
     });
   }
@@ -214,6 +216,12 @@ function renderActivityView(container) {
       <button type="button" class="chip ${ActivityState.typeFilter === "expense" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "expense"}" data-filter="expense">Expenses</button>
       <button type="button" class="chip ${ActivityState.typeFilter === "income" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "income"}" data-filter="income">Income</button>
       <button type="button" class="chip ${ActivityState.typeFilter === "withdrawal" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "withdrawal"}" data-filter="withdrawal">Cash</button>
+      ${
+        (((AppStore.txData && AppStore.txData.bank_accounts) || []).length >= 2 ||
+          ((AppStore.txData && AppStore.txData.transactions) || []).some((t) => t.type === "transfer"))
+          ? `<button type="button" class="chip ${ActivityState.typeFilter === "transfer" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "transfer"}" data-filter="transfer">Transfers</button>`
+          : ""
+      }
       <button type="button" class="chip ${ActivityState.typeFilter === "deleted" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "deleted"}" data-filter="deleted">Trash (${deletedList.length})</button>
     </div>
 

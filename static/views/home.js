@@ -46,14 +46,17 @@ function buildDonutSvg(items, total, size = 140, strokeWidth = 18) {
 function renderTransactionRow(tx, showActions = false) {
   const meta = getCategoryMeta(tx.category, tx.type);
   const sign = tx.type === "income" ? "+" : tx.type === "expense" ? "-" : "";
-  const acctName = AppStore.getAccountName(tx.account_id);
+  const isTransfer = tx.type === "transfer";
+  const acctName = isTransfer
+    ? `${AppStore.getAccountName(tx.account_id)} → ${AppStore.getAccountName(tx.to_account_id)}`
+    : AppStore.getAccountName(tx.account_id);
   const subParts = [escapeHtml(tx.category)];
   if (acctName) subParts.push(escapeHtml(acctName));
   subParts.push(escapeHtml(formatFriendlyDate(tx.date)));
   const dateMonth = String(tx.date || "").slice(0, 7);
   const cycleMonth = getTxCycleMonth(tx);
   const cycleBadge =
-    cycleMonth && cycleMonth !== dateMonth
+    !isTransfer && cycleMonth && cycleMonth !== dateMonth
       ? ` <span class="joint-author-badge">${escapeHtml(formatShortMonthLabel(cycleMonth))} cycle</span>`
       : "";
 
