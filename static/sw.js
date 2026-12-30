@@ -4,7 +4,7 @@
  * - Stale-while-revalidate for same-origin static JS/CSS/icons/manifest.
  */
 
-const CACHE_NAME = "expense-tracker-shell-v5";
+const CACHE_NAME = "expense-tracker-shell-v6";
 const PRECACHE_URLS = [
   "/",
   "/index.html",
