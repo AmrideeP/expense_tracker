@@ -990,9 +990,15 @@ window.SupabaseApi = {
     if (path.startsWith("/api/debts/payments/") && method === "POST") {
       const debtId = decodeURIComponent(path.replace("/api/debts/payments/", ""));
       const amount = sbRound(body.amount);
+      const accountId = String(body.account_id || "").trim();
       await callRpcOrFallback(
         "record_debt_payment",
-        { p_debt_id: debtId, p_amount: amount, p_date: body.date },
+        {
+          p_debt_id: debtId,
+          p_amount: amount,
+          p_date: body.date,
+          p_account_id: accountId,
+        },
         async () => {
           const uid = await getCurrentUserId();
           const { data: debt, error: dErr } = await sb.from("debts").select("*").eq("id", debtId).single();
@@ -1010,7 +1016,7 @@ window.SupabaseApi = {
               category: "Loan Payment",
               description: `${debt.name} Payment`,
               amount,
-              account_id: "",
+              account_id: accountId,
             }),
           });
           const { error: pErr } = await sb.from("debt_payments").insert({

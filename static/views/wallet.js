@@ -259,10 +259,15 @@ function openAssetSheet(section, existing = null) {
 
 /* ==================== DEBT TAB ==================== */
 async function renderDebtTab(subview) {
-  const data = await AppStore.loadDebts();
+  const [data] = await Promise.all([
+    AppStore.loadDebts(),
+    AppStore.ensurePersonalLoaded(),
+  ]);
   const debts = data.debts || [];
   const totalDue = Number(data.total_due || 0);
   const totalEmi = Number(data.total_emi || 0);
+  const txList = (AppStore.txData && AppStore.txData.transactions) || [];
+  const txById = new Map(txList.map((t) => [String(t.id), t]));
 
   subview.innerHTML = `
     <section class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
@@ -312,15 +317,17 @@ async function renderDebtTab(subview) {
                     <summary>Payment history (${d.payments.length})</summary>
                     <div class="debt-history-list">
                       ${d.payments
-                        .map(
-                          (p) => `
+                        .map((p) => {
+                          const linkedTx = p.expense_tx_id ? txById.get(String(p.expense_tx_id)) : null;
+                          const acctLabel = linkedTx ? AppStore.getAccountName(linkedTx.account_id) : "";
+                          return `
                         <div class="debt-history-row">
-                          <span>${escapeHtml(formatFriendlyDate(p.date))}</span>
+                          <span>${escapeHtml(formatFriendlyDate(p.date))}${acctLabel ? ` · ${escapeHtml(acctLabel)}` : ""}</span>
                           <span class="tabular" style="font-weight:700;">${formatCurrency(p.amount)}</span>
                           <button type="button" class="link-btn" style="color:var(--expense);font-size:0.76rem;padding:2px 4px;" data-del-debt-pay="${escapeHtml(p.id)}">Undo</button>
                         </div>
-                      `
-                        )
+                      `;
+                        })
                         .join("")}
                     </div>
                   </details>
@@ -470,6 +477,8 @@ function openDebtSheet(existing = null) {
 }
 
 function openDebtPaymentSheet(debt) {
+  const banks = sortBankAccounts(AppStore.txData && AppStore.txData.bank_accounts);
+  const hasMultipleBanks = banks.length > 1;
   openSheet(`Pay ${debt.name}`, (body) => {
     body.innerHTML = `
       <form id="debt-pay-form" class="form-stack">
@@ -479,6 +488,23 @@ function openDebtPaymentSheet(debt) {
           <input class="input tabular" id="dp-amount" required inputmode="decimal" value="${formatIndianInput(String(debt.emi_amount || ""))}" />
         </div>
         <div>
+          <label class="field-label" for="dp-acct">Deduct From Account</label>
+          <select class="select" id="dp-acct" required>
+            ${
+              hasMultipleBanks
+                ? `<option value="" disabled selected>Select bank account…</option>`
+                : ""
+            }
+            ${banks
+              .map(
+                (b, idx) =>
+                  `<option value="${escapeHtml(b.id)}" ${!hasMultipleBanks && idx === 0 ? "selected" : ""}>${escapeHtml(b.name)} (${escapeHtml(formatCurrency(b.amount))})</option>`
+              )
+              .join("")}
+            <option value="cash" ${banks.length === 0 ? "selected" : ""}>Cash</option>
+          </select>
+        </div>
+        <div>
           <label class="field-label" for="dp-date">Date</label>
           <input class="input" id="dp-date" type="date" required value="${getLocalTodayIso()}" />
         </div>
@@ -486,13 +512,19 @@ function openDebtPaymentSheet(debt) {
       </form>
     `;
     const amtEl = body.querySelector("#dp-amount");
+    const acctEl = body.querySelector("#dp-acct");
     attachIndianCommaFormatter(amtEl);
 
     body.querySelector("#debt-pay-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const amount = parseIndianNumber(amtEl.value);
+      const account_id = String(acctEl.value || "").trim();
       if (!Number.isFinite(amount) || amount <= 0) {
         showToast("Enter a valid payment amount", true);
+        return;
+      }
+      if (!account_id) {
+        showToast("Select the account to deduct from", true);
         return;
       }
       try {
@@ -501,6 +533,7 @@ function openDebtPaymentSheet(debt) {
           body: JSON.stringify({
             amount,
             date: body.querySelector("#dp-date").value,
+            account_id,
           }),
         });
         closeSheet();
