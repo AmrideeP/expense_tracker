@@ -208,13 +208,35 @@ function renderHomeView(container) {
     monthKey === "all"
       ? { hasBudget: false, remainingPct: 0, tone: "none" }
       : computeBudgetGaugeState(budgetExpenses, budget);
-  const fillClasses = [
-    "bank-tank-fill",
-    gauge.remainingPct <= 1 ? "is-empty" : "",
-    gauge.remainingPct >= 99 ? "is-full" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const waterWidthPct = !gauge.hasBudget
+    ? 0
+    : gauge.remainingPct <= 0
+      ? 0
+      : gauge.remainingPct >= 99
+        ? 100
+        : Math.max(0, gauge.remainingPct - 3);
+  const showWaves = gauge.hasBudget && gauge.remainingPct > 0 && gauge.remainingPct < 99;
+  const ambientBubblesHtml = gauge.hasBudget && gauge.remainingPct > 0
+    ? [
+        [6, 7, 3.4, 0],
+        [14, 4, 2.9, 1.1],
+        [23, 8, 4.1, 0.4],
+        [34, 5, 3.2, 1.8],
+        [45, 6, 3.8, 0.9],
+        [56, 9, 4.5, 0.2],
+        [65, 5, 3.0, 2.1],
+        [74, 7, 3.7, 0.7],
+        [83, 4, 2.8, 1.5],
+        [90, 6, 3.5, 2.4],
+        [95, 5, 3.1, 0.6],
+        [29, 6, 3.9, 2.6],
+      ]
+        .map(
+          ([left, size, dur, delay]) =>
+            `<span class="tank-bubble" style="left:${left}%;width:${size}px;height:${size}px;animation-duration:${dur}s;animation-delay:${delay}s;"></span>`
+        )
+        .join("")
+    : "";
 
   container.innerHTML = `
     <div class="month-switcher">
@@ -229,8 +251,29 @@ function renderHomeView(container) {
           <div>
             ${
               defaultBank
-                ? `<button type="button" class="bank-tank tone-${gauge.tone}" id="hc-default-bank-pill" title="View in Wallet → Assets${gauge.hasBudget ? ` (${gauge.remainingPct}% budget left)` : ""}">
-                    ${gauge.hasBudget ? `<span class="${fillClasses}" style="width:${gauge.remainingPct}%;"></span>` : ""}
+                ? `<button type="button" class="bank-tank tone-${gauge.tone}" id="hc-default-bank-pill" aria-label="${escapeHtml(defaultBank.name)} Balance — tap to splash waves" title="${gauge.hasBudget ? `${gauge.remainingPct}% budget left · Tap to splash` : "Tap to view"}">
+                    ${
+                      gauge.hasBudget
+                        ? `<svg class="sand-grains-svg" id="hc-sand-grains" viewBox="0 0 500 96" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+                          <span class="bank-tank-water" id="hc-water-level" style="width:${waterWidthPct}%;">
+                            <span class="bank-tank-fill" id="hc-water-fill">${ambientBubblesHtml}</span>
+                            <span class="bank-tank-waves-wrap${showWaves ? "" : " is-hidden"}" id="hc-waves-wrap">
+                              <svg class="bank-tank-waves-svg" viewBox="0 24 150 28" preserveAspectRatio="none" shape-rendering="auto" aria-hidden="true">
+                                <defs>
+                                  <path id="hc-gentle-wave" d="M-160 44c30 0 58-18 88-18s 58 18 88 18 58-18 88-18 58 18 88 18 v44h-352z" />
+                                </defs>
+                                <g class="bank-tank-parallax">
+                                  <use href="#hc-gentle-wave" x="48" y="0" />
+                                  <use href="#hc-gentle-wave" x="48" y="3" />
+                                  <use href="#hc-gentle-wave" x="48" y="5" />
+                                  <use href="#hc-gentle-wave" x="48" y="7" />
+                                </g>
+                              </svg>
+                            </span>
+                          </span>
+                          <span class="bank-tank-splash-layer" id="hc-splash-layer" aria-hidden="true"></span>`
+                        : ""
+                    }
                     <span class="bank-tank-content">
                       <span class="bank-tank-head">
                         <span class="bank-tank-label" id="hc-default-bank-name">🏦 ${escapeHtml(defaultBank.name)} Balance</span>
@@ -448,10 +491,110 @@ function renderHomeView(container) {
     navigateTo("wallet");
   });
 
-  container.querySelector("#hc-default-bank-pill")?.addEventListener("click", () => {
-    AppStore.walletTab = "assets";
-    navigateTo("wallet");
-  });
+  const bankTankEl = container.querySelector("#hc-default-bank-pill");
+  if (bankTankEl) {
+    // Deterministic pseudo-random organic sand grains (non-repeating, no flicker)
+    const sandSvg = bankTankEl.querySelector("#hc-sand-grains");
+    if (sandSvg) {
+      let seed = 42197;
+      const rand = () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      const ns = "http://www.w3.org/2000/svg";
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < 220; i++) {
+        const c = document.createElementNS(ns, "circle");
+        const isPebble = rand() < 0.08;
+        const r = isPebble ? 1.5 + rand() * 1.4 : 0.45 + rand() * 0.95;
+        const dark = rand() < 0.58;
+        c.setAttribute("cx", (rand() * 500).toFixed(1));
+        c.setAttribute("cy", (rand() * 96).toFixed(1));
+        c.setAttribute("r", r.toFixed(2));
+        c.setAttribute(
+          "fill",
+          dark
+            ? `rgba(62, 38, 14, ${(0.1 + rand() * 0.24).toFixed(2)})`
+            : `rgba(255, 246, 224, ${(0.14 + rand() * 0.34).toFixed(2)})`
+        );
+        frag.appendChild(c);
+      }
+      sandSvg.appendChild(frag);
+    }
+
+    let splashTimer = null;
+    bankTankEl.addEventListener("click", (e) => {
+      const wavesWrap = bankTankEl.querySelector("#hc-waves-wrap");
+      const waterLevel = bankTankEl.querySelector("#hc-water-level");
+      const waterFill = bankTankEl.querySelector("#hc-water-fill");
+      const splashLayer = bankTankEl.querySelector("#hc-splash-layer");
+      if (!waterLevel || !waterFill || !splashLayer) return;
+
+      const waterWidthPx = waterLevel.getBoundingClientRect().width;
+      if (waterWidthPx < 4) return;
+
+      if (wavesWrap) {
+        wavesWrap.classList.remove("is-splashing");
+        void wavesWrap.offsetWidth;
+        wavesWrap.classList.add("is-splashing");
+      }
+      bankTankEl.classList.remove("is-splashing");
+      void bankTankEl.offsetWidth;
+      bankTankEl.classList.add("is-splashing");
+      clearTimeout(splashTimer);
+      splashTimer = setTimeout(() => {
+        wavesWrap?.classList.remove("is-splashing");
+        bankTankEl.classList.remove("is-splashing");
+      }, 760);
+
+      const tankRect = bankTankEl.getBoundingClientRect();
+      const clickX = e.clientX ? e.clientX - tankRect.left : waterWidthPx * 0.5;
+      const clickY = e.clientY ? e.clientY - tankRect.top : tankRect.height * 0.55;
+
+      // Spawn 36 glossy bubbles spread throughout the water body
+      for (let i = 0; i < 36; i++) {
+        const b = document.createElement("span");
+        b.className = "tank-burst-bubble";
+        const size = 3 + Math.random() * 8.5;
+        const nearClick = i < 10;
+        const bx = nearClick
+          ? Math.max(4, Math.min(waterWidthPx - 6, clickX + (Math.random() - 0.5) * 80))
+          : 4 + Math.random() * Math.max(8, waterWidthPx - 10);
+        const by = 18 + Math.random() * Math.max(20, tankRect.height - 20);
+        const delayMs = Math.random() * 280;
+        const dur = 0.85 + Math.random() * 1.1;
+        b.style.width = `${size}px`;
+        b.style.height = `${size}px`;
+        b.style.left = `${bx}px`;
+        b.style.top = `${by}px`;
+        b.style.animationDelay = `${delayMs}ms`;
+        b.style.setProperty("--dx", `${(Math.random() - 0.5) * 32}px`);
+        b.style.setProperty("--dy", `${-(48 + Math.random() * 58)}px`);
+        b.style.setProperty("--dur", `${dur}s`);
+        waterFill.appendChild(b);
+        setTimeout(() => b.remove(), Math.ceil(delayMs + dur * 1000) + 120);
+      }
+
+      // Spawn 10 splash droplets arcing off the shoreline
+      const edgeX = waterWidthPx + 6;
+      for (let i = 0; i < 10; i++) {
+        const d = document.createElement("span");
+        d.className = "tank-splash-drop";
+        const size = 3 + Math.random() * 4.5;
+        d.style.width = `${size}px`;
+        d.style.height = `${size}px`;
+        d.style.left = `${edgeX}px`;
+        d.style.top = `${12 + Math.random() * Math.max(12, tankRect.height - 24)}px`;
+        d.style.setProperty("--dx", `${14 + Math.random() * 38}px`);
+        d.style.setProperty("--dy", `${(Math.random() - 0.5) * 44}px`);
+        d.style.setProperty("--dur", `${0.45 + Math.random() * 0.35}s`);
+        splashLayer.appendChild(d);
+        setTimeout(() => d.remove(), 900);
+      }
+    });
+  }
 
   container.querySelector("#home-to-debt")?.addEventListener("click", () => {
     AppStore.walletTab = "debt";
