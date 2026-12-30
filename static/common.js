@@ -171,6 +171,17 @@ function sortBankAccounts(accounts) {
   );
 }
 
+function sortFixedExpenses(items) {
+  const list = Array.isArray(items) ? items : [];
+  return [...list].sort((a, b) => {
+    const paidDiff = Number(Boolean(a && a.completed)) - Number(Boolean(b && b.completed));
+    if (paidDiff !== 0) return paidDiff;
+    const dueDiff = Number((a && a.due_day) || 0) - Number((b && b.due_day) || 0);
+    if (dueDiff !== 0) return dueDiff;
+    return String((a && a.name) || "").localeCompare(String((b && b.name) || ""));
+  });
+}
+
 function getFabAction(activeSpace, route, walletTab) {
   if (activeSpace === "joint") {
     return { action: "joint-tx", label: "Add joint entry" };

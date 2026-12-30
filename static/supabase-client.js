@@ -148,7 +148,7 @@ async function adjustBankBalance(accountId, txType, amount, multiplier) {
   const delta =
     txType === "income"
       ? Number(amount) * multiplier
-      : txType === "expense"
+      : txType === "expense" || txType === "withdrawal"
       ? -Number(amount) * multiplier
       : 0;
   if (!delta) return;
@@ -199,7 +199,6 @@ async function applyTxBankBalance(txType, accountId, toAccountId, amount, multip
 }
 
 async function resolveAccountId(txType, rawAccountId) {
-  if (txType === "withdrawal") return "";
   const trimmed = String(rawAccountId || "").trim();
   if (trimmed) return trimmed;
   const { data: def, error } = await sb
@@ -210,7 +209,7 @@ async function resolveAccountId(txType, rawAccountId) {
     .limit(1)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return def ? def.id : "cash";
+  return def ? def.id : txType === "withdrawal" ? "" : "cash";
 }
 
 async function getTransactionsSummary() {
@@ -339,12 +338,21 @@ async function getFixedSummary(monthKey) {
     completed: compMap.has(item.id),
     completion: compMap.get(item.id) || null,
   }));
+  const sorted =
+    typeof sortFixedExpenses === "function"
+      ? sortFixedExpenses(enriched)
+      : [...enriched].sort(
+          (a, b) =>
+            Number(Boolean(a.completed)) - Number(Boolean(b.completed)) ||
+            Number(a.due_day || 0) - Number(b.due_day || 0) ||
+            String(a.name || "").localeCompare(String(b.name || ""))
+        );
 
   return {
     month: mk,
-    items: enriched,
-    total_monthly: sbRound(enriched.reduce((s, i) => s + Number(i.amount), 0)),
-    completed_total: sbRound(enriched.filter((i) => i.completed).reduce((s, i) => s + Number(i.amount), 0)),
+    items: sorted,
+    total_monthly: sbRound(sorted.reduce((s, i) => s + Number(i.amount), 0)),
+    completed_total: sbRound(sorted.filter((i) => i.completed).reduce((s, i) => s + Number(i.amount), 0)),
   };
 }
 
@@ -598,7 +606,7 @@ window.SupabaseApi = {
       const rawCycle = String(body.cycle_month || "").trim();
       const cycleMonth =
         !isTransfer && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
-      const fromAccountId = txType === "withdrawal" ? "" : String(body.account_id || "");
+      const fromAccountId = String(body.account_id || "");
       const toAccountId = isTransfer ? String(body.to_account_id || "") : "";
       const category = isTransfer ? "Transfer" : body.category || "Other";
       const description = isTransfer
@@ -657,7 +665,7 @@ window.SupabaseApi = {
       const rawCycle = String(body.cycle_month || "").trim();
       const cycleMonth =
         !isTransfer && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
-      const fromAccountId = txType === "withdrawal" ? "" : String(body.account_id || "");
+      const fromAccountId = String(body.account_id || "");
       const toAccountId = isTransfer ? String(body.to_account_id || "") : "";
       const category = isTransfer ? "Transfer" : body.category || "Other";
       const description = isTransfer

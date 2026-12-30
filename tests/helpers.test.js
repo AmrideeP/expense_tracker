@@ -297,3 +297,31 @@ describe("computeBudgetGaugeState", () => {
     assert.deepEqual(check(60000, 50000), { hasBudget: true, remainingPct: 0, tone: "empty" });
   });
 });
+
+describe("sortFixedExpenses", () => {
+  it("places unpaid bills first, then paid bills, sorted by due_day ascending", () => {
+    const bills = [
+      { name: "Rent", due_day: 5, completed: true },
+      { name: "Insurance", due_day: 20, completed: false },
+      { name: "Broadband", due_day: 10, completed: false },
+      { name: "Car Park", due_day: 5, completed: true },
+      { name: "Phone", due_day: 15, completed: true },
+      { name: "Electricity", due_day: 10, completed: false },
+    ];
+    const sorted = h.sortFixedExpenses(bills);
+    assert.deepEqual(
+      Array.from(sorted.map((b) => `${b.completed ? "paid" : "due"}:${b.due_day}:${b.name}`)),
+      [
+        "due:10:Broadband",
+        "due:10:Electricity",
+        "due:20:Insurance",
+        "paid:5:Car Park",
+        "paid:5:Rent",
+        "paid:15:Phone",
+      ]
+    );
+    // Does not mutate input array
+    assert.equal(bills[0].name, "Rent");
+    assert.equal(h.sortFixedExpenses(null).length, 0);
+  });
+});
