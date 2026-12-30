@@ -149,6 +149,53 @@ function renderHomeView(container) {
 
   const recent = sorted.slice(0, 5);
 
+  function computeAssetsCardValues(assetsData) {
+    if (!assetsData) return null;
+    const banks = Array.isArray(assetsData.bank_accounts) ? assetsData.bank_accounts : [];
+    const investments = Array.isArray(assetsData.investments) ? assetsData.investments : [];
+    const bankTotal = Number(
+      assetsData.bank_total ?? roundMoney(banks.reduce((s, b) => s + Number(b.amount || 0), 0))
+    );
+    const investmentsTotal = Number(
+      assetsData.investments_total ?? roundMoney(investments.reduce((s, a) => s + Number(a.amount || 0), 0))
+    );
+    const totalAssets = Number(assetsData.total_assets ?? roundMoney(bankTotal + investmentsTotal));
+    return {
+      totalAssets,
+      bankTotal,
+      investmentsTotal,
+      bankCount: banks.length,
+      investmentCount: investments.length,
+    };
+  }
+
+  function computeDebtCardValues(debtsData) {
+    if (!debtsData) return null;
+    const debts = Array.isArray(debtsData.debts) ? debtsData.debts : [];
+    const totalDue = Number(
+      debtsData.total_due ?? roundMoney(debts.reduce((s, d) => s + Number(d.total_due || 0), 0))
+    );
+    const totalInterest = roundMoney(
+      debts.reduce((s, d) => {
+        if (d.monthly_interest !== undefined && d.monthly_interest !== null) {
+          return s + Math.max(0, Number(d.monthly_interest || 0));
+        }
+        return s + Math.max(0, Number(d.total_due || 0) * (Number(d.roi || 0) / 12 / 100));
+      }, 0)
+    );
+    const largestLoan = debts.reduce((max, d) => Math.max(max, Number(d.total_due || 0)), 0);
+    return {
+      totalDue,
+      totalInterest,
+      largestLoan: roundMoney(largestLoan),
+      loanCount: debts.length,
+    };
+  }
+
+  const assetsSnap = computeAssetsCardValues(AppStore.assetsData);
+  const debtSnap = computeDebtCardValues(AppStore.debtsData);
+  const fmtOrDash = (val) => (val === null ? "—" : formatCurrency(val));
+
   container.innerHTML = `
     <div class="month-switcher">
       <button type="button" class="month-arrow" id="home-prev-month" aria-label="Previous month">‹</button>
@@ -156,26 +203,100 @@ function renderHomeView(container) {
       <button type="button" class="month-arrow" id="home-next-month" aria-label="Next month">›</button>
     </div>
 
-    <section class="hero-card">
-      <div class="hero-label">${monthKey === "all" ? "Total Net Balance" : `${escapeHtml(formatMonthLabel(monthKey))} Balance`}</div>
-      <div class="hero-balance tabular">${formatCurrency(balance)}</div>
-      ${
-        monthKey !== "all"
-          ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
-          : ""
-      }
-      <div class="hero-stats">
-        <div class="hero-stat-pill">
-          <div class="hero-stat-label">↓ Income</div>
-          <div class="hero-stat-value tabular">+${formatCurrency(income)}</div>
-        </div>
-        <div class="hero-stat-pill">
-          <div class="hero-stat-label">↑ Expenses</div>
-          <div class="hero-stat-value tabular">-${formatCurrency(expenses)}</div>
-        </div>
+    <div class="hero-carousel-wrap">
+      <div class="hero-carousel" id="home-hero-carousel" role="region" aria-label="Summary cards">
+        <section class="hero-card hero-carousel-slide" data-slide-index="0">
+          <div>
+            <div class="hero-slide-head">
+              <div class="hero-label">${monthKey === "all" ? "Total Net Balance" : `${escapeHtml(formatMonthLabel(monthKey))} Balance`}</div>
+            </div>
+            <div class="hero-balance tabular">${formatCurrency(balance)}</div>
+            ${
+              monthKey !== "all"
+                ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
+                : ""
+            }
+          </div>
+          <div>
+            <div class="hero-stats">
+              <div class="hero-stat-pill">
+                <div class="hero-stat-label">↓ Income</div>
+                <div class="hero-stat-value tabular">+${formatCurrency(income)}</div>
+              </div>
+              <div class="hero-stat-pill">
+                <div class="hero-stat-label">↑ Expenses</div>
+                <div class="hero-stat-value tabular">-${formatCurrency(expenses)}</div>
+              </div>
+            </div>
+            ${budgetHtml}
+          </div>
+        </section>
+
+        <section class="hero-card assets-hero hero-carousel-slide" data-slide-index="1">
+          <div>
+            <div class="hero-slide-head">
+              <div class="hero-label">Total Assets</div>
+              <button type="button" class="hero-slide-link" id="home-to-assets">View →</button>
+            </div>
+            <div class="hero-balance tabular" id="hc-assets-total">${fmtOrDash(assetsSnap ? assetsSnap.totalAssets : null)}</div>
+            <div class="rollover-pill" id="hc-assets-meta">
+              ${
+                assetsSnap
+                  ? `🏦 ${assetsSnap.bankCount} bank ${assetsSnap.bankCount === 1 ? "account" : "accounts"} · ${assetsSnap.investmentCount} ${assetsSnap.investmentCount === 1 ? "investment" : "investments"}`
+                  : "🏦 Loading assets…"
+              }
+            </div>
+          </div>
+          <div class="hero-stats">
+            <div class="hero-stat-pill">
+              <div class="hero-stat-label">Savings Accounts</div>
+              <div class="hero-stat-value tabular" id="hc-assets-banks">${fmtOrDash(assetsSnap ? assetsSnap.bankTotal : null)}</div>
+            </div>
+            <div class="hero-stat-pill">
+              <div class="hero-stat-label">Investments</div>
+              <div class="hero-stat-value tabular" id="hc-assets-inv">${fmtOrDash(assetsSnap ? assetsSnap.investmentsTotal : null)}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="hero-card debt-hero hero-carousel-slide" data-slide-index="2">
+          <div>
+            <div class="hero-slide-head">
+              <div class="hero-label">Total Debt Due</div>
+              <button type="button" class="hero-slide-link" id="home-to-debt">View →</button>
+            </div>
+            <div class="hero-balance tabular" id="hc-debt-total">${fmtOrDash(debtSnap ? debtSnap.totalDue : null)}</div>
+            <div class="rollover-pill" id="hc-debt-meta">
+              ${
+                debtSnap
+                  ? `💳 ${debtSnap.loanCount} active ${debtSnap.loanCount === 1 ? "loan" : "loans"} tracked`
+                  : "💳 Loading loans…"
+              }
+            </div>
+          </div>
+          <div class="hero-stats">
+            <div class="hero-stat-pill">
+              <div class="hero-stat-label">Interest / mo</div>
+              <div class="hero-stat-value tabular" id="hc-debt-interest">${fmtOrDash(debtSnap ? debtSnap.totalInterest : null)}</div>
+            </div>
+            <div class="hero-stat-pill">
+              <div class="hero-stat-label">Largest Loan</div>
+              <div class="hero-stat-value tabular" id="hc-debt-largest">${fmtOrDash(debtSnap ? debtSnap.largestLoan : null)}</div>
+            </div>
+          </div>
+        </section>
       </div>
-      ${budgetHtml}
-    </section>
+
+      <div class="hero-pager-row">
+        <button type="button" class="hero-pager-arrow" id="hc-prev" aria-label="Previous card">‹</button>
+        <div class="hero-pager-pill" role="tablist" aria-label="Switch summary card">
+          <button type="button" class="hero-pager-dot active" data-hc-go="0" data-tone="balance" role="tab" aria-selected="true" aria-label="Current Balance"></button>
+          <button type="button" class="hero-pager-dot" data-hc-go="1" data-tone="assets" role="tab" aria-selected="false" aria-label="Assets"></button>
+          <button type="button" class="hero-pager-dot" data-hc-go="2" data-tone="debt" role="tab" aria-selected="false" aria-label="Debt"></button>
+        </div>
+        <button type="button" class="hero-pager-arrow" id="hc-next" aria-label="Next card">›</button>
+      </div>
+    </div>
 
     <section class="quick-actions" aria-label="Quick actions">
       <button type="button" class="quick-action-btn" data-qa="expense">
@@ -274,6 +395,138 @@ function renderHomeView(container) {
   container.querySelector("#home-set-budget-btn")?.addEventListener("click", () => {
     openProfileSheet();
   });
+
+  container.querySelector("#home-to-assets")?.addEventListener("click", () => {
+    AppStore.walletTab = "assets";
+    navigateTo("wallet");
+  });
+
+  container.querySelector("#home-to-debt")?.addEventListener("click", () => {
+    AppStore.walletTab = "debt";
+    navigateTo("wallet");
+  });
+
+  // Hero carousel controls (swipe, drag, dots, arrows)
+  const carousel = container.querySelector("#home-hero-carousel");
+  if (carousel) {
+    const slides = Array.from(carousel.querySelectorAll(".hero-carousel-slide"));
+    const dots = Array.from(container.querySelectorAll("[data-hc-go]"));
+    const prevBtn = container.querySelector("#hc-prev");
+    const nextBtn = container.querySelector("#hc-next");
+    let activeSlide = 0;
+
+    const updatePager = (idx) => {
+      activeSlide = Math.max(0, Math.min(slides.length - 1, idx));
+      dots.forEach((dot, i) => {
+        const isActive = i === activeSlide;
+        dot.classList.toggle("active", isActive);
+        dot.setAttribute("aria-selected", String(isActive));
+      });
+      if (prevBtn) prevBtn.disabled = activeSlide === 0;
+      if (nextBtn) nextBtn.disabled = activeSlide === slides.length - 1;
+    };
+
+    const goToSlide = (idx) => {
+      const clamped = Math.max(0, Math.min(slides.length - 1, idx));
+      const target = slides[clamped];
+      if (!target) return;
+      carousel.scrollTo({ left: target.offsetLeft - carousel.offsetLeft, behavior: "smooth" });
+      updatePager(clamped);
+    };
+
+    dots.forEach((dot) => {
+      dot.addEventListener("click", () => goToSlide(Number(dot.getAttribute("data-hc-go"))));
+    });
+    prevBtn?.addEventListener("click", () => goToSlide(activeSlide - 1));
+    nextBtn?.addEventListener("click", () => goToSlide(activeSlide + 1));
+
+    let scrollTimer = null;
+    carousel.addEventListener(
+      "scroll",
+      () => {
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(() => {
+          const anchor = carousel.scrollLeft + carousel.clientWidth * 0.4;
+          let closest = 0;
+          let minDist = Infinity;
+          slides.forEach((s, i) => {
+            const left = s.offsetLeft - carousel.offsetLeft;
+            const d = Math.abs(left + s.offsetWidth * 0.4 - anchor);
+            if (d < minDist) {
+              minDist = d;
+              closest = i;
+            }
+          });
+          updatePager(closest);
+        }, 60);
+      },
+      { passive: true }
+    );
+
+    // Desktop mouse drag support
+    let isDragging = false;
+    let startX = 0;
+    let startScroll = 0;
+    carousel.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "mouse" || e.target.closest("button, a")) return;
+      isDragging = true;
+      startX = e.pageX;
+      startScroll = carousel.scrollLeft;
+      carousel.classList.add("dragging");
+      carousel.setPointerCapture(e.pointerId);
+    });
+    carousel.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      carousel.scrollLeft = startScroll - (e.pageX - startX);
+    });
+    const endDrag = () => {
+      if (!isDragging) return;
+      isDragging = false;
+      carousel.classList.remove("dragging");
+      const delta = carousel.scrollLeft - startScroll;
+      if (delta > 50) goToSlide(activeSlide + 1);
+      else if (delta < -50) goToSlide(activeSlide - 1);
+      else goToSlide(activeSlide);
+    };
+    carousel.addEventListener("pointerup", endDrag);
+    carousel.addEventListener("pointercancel", endDrag);
+
+    updatePager(0);
+
+    // Refresh Assets & Debt slides in background without disturbing scroll position
+    Promise.all([
+      AppStore.loadAssets().catch(() => null),
+      AppStore.loadDebts().catch(() => null),
+    ]).then(([freshAssets, freshDebts]) => {
+      if (container.querySelector("#home-hero-carousel") !== carousel) return;
+      const a = computeAssetsCardValues(freshAssets);
+      if (a) {
+        const elTotal = container.querySelector("#hc-assets-total");
+        const elMeta = container.querySelector("#hc-assets-meta");
+        const elBanks = container.querySelector("#hc-assets-banks");
+        const elInv = container.querySelector("#hc-assets-inv");
+        if (elTotal) elTotal.textContent = formatCurrency(a.totalAssets);
+        if (elMeta) {
+          elMeta.textContent = `🏦 ${a.bankCount} bank ${a.bankCount === 1 ? "account" : "accounts"} · ${a.investmentCount} ${a.investmentCount === 1 ? "investment" : "investments"}`;
+        }
+        if (elBanks) elBanks.textContent = formatCurrency(a.bankTotal);
+        if (elInv) elInv.textContent = formatCurrency(a.investmentsTotal);
+      }
+      const d = computeDebtCardValues(freshDebts);
+      if (d) {
+        const elTotal = container.querySelector("#hc-debt-total");
+        const elMeta = container.querySelector("#hc-debt-meta");
+        const elInt = container.querySelector("#hc-debt-interest");
+        const elLargest = container.querySelector("#hc-debt-largest");
+        if (elTotal) elTotal.textContent = formatCurrency(d.totalDue);
+        if (elMeta) {
+          elMeta.textContent = `💳 ${d.loanCount} active ${d.loanCount === 1 ? "loan" : "loans"} tracked`;
+        }
+        if (elInt) elInt.textContent = formatCurrency(d.totalInterest);
+        if (elLargest) elLargest.textContent = formatCurrency(d.largestLoan);
+      }
+    });
+  }
 
   container.querySelector("#home-to-stats")?.addEventListener("click", () => navigateTo("stats"));
   container.querySelector("#home-see-all")?.addEventListener("click", () => navigateTo("activity"));
