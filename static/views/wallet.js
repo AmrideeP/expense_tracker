@@ -22,6 +22,7 @@ async function renderWalletView(container) {
       if (window.location.hash !== desiredHash) {
         history.replaceState(null, "", desiredHash);
       }
+      if (typeof updateFabButton === "function") updateFabButton();
       renderWalletView(container);
     });
   });
@@ -155,14 +156,31 @@ function renderAssetCard(item) {
 
 function openAssetSheet(section, existing = null) {
   const isEdit = Boolean(existing);
-  const isBank = section === "bank";
-  const cats = isBank
-    ? ["Savings", "Salary", "Current", "Credit Card", "Wallet"]
-    : ["Fixed Deposit", "Mutual Funds", "Stocks", "Gold", "PPF/EPF", "Real Estate", "Crypto", "Other"];
+  let activeSection = section === "bank" ? "bank" : "asset";
 
-  openSheet(`${isEdit ? "Edit" : "Add"} ${isBank ? "Bank Account" : "Asset"}`, (body) => {
+  function renderAssetForm(body) {
+    const isBank = activeSection === "bank";
+    const cats = isBank
+      ? ["Savings", "Salary", "Current", "Credit Card", "Wallet"]
+      : ["Fixed Deposit", "Mutual Funds", "Stocks", "Gold", "PPF/EPF", "Real Estate", "Crypto", "Other"];
+
+    const titleEl = document.getElementById("sheet-title");
+    if (titleEl) {
+      titleEl.textContent = `${isEdit ? "Edit" : "Add"} ${isBank ? "Bank Account" : "Asset"}`;
+    }
+
     body.innerHTML = `
       <form id="asset-form" class="form-stack">
+        ${
+          !isEdit
+            ? `
+              <div class="segmented" role="tablist" aria-label="Asset type">
+                <button type="button" class="segmented-btn ${!isBank ? "active" : ""}" role="tab" aria-selected="${!isBank}" data-asset-section="asset">Asset</button>
+                <button type="button" class="segmented-btn ${isBank ? "active" : ""}" role="tab" aria-selected="${isBank}" data-asset-section="bank">Bank Account</button>
+              </div>
+            `
+            : ""
+        }
         <div>
           <label class="field-label" for="af-name">${isBank ? "Account Name" : "Asset Name"}</label>
           <input class="input" id="af-name" required value="${escapeHtml(existing?.name || "")}" placeholder="${isBank ? "e.g. HDFC Savings" : "e.g. Nifty 50 Index"}" />
@@ -197,6 +215,13 @@ function openAssetSheet(section, existing = null) {
       </form>
     `;
 
+    body.querySelectorAll("[data-asset-section]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeSection = btn.getAttribute("data-asset-section");
+        renderAssetForm(body);
+      });
+    });
+
     const amtEl = body.querySelector("#af-amount");
     attachIndianCommaFormatter(amtEl);
 
@@ -208,7 +233,7 @@ function openAssetSheet(section, existing = null) {
         return;
       }
       const payload = {
-        section,
+        section: activeSection,
         name: body.querySelector("#af-name").value.trim(),
         category: body.querySelector("#af-cat").value,
         amount,
@@ -222,12 +247,14 @@ function openAssetSheet(section, existing = null) {
         closeSheet();
         await AppStore.refreshTransactions();
         renderWalletView(document.getElementById("app-view"));
-        showToast(isEdit ? "Asset updated" : "Asset added");
+        showToast(isEdit ? "Asset updated" : isBank ? "Bank account added" : "Asset added");
       } catch (err) {
         showToast(err.message, true);
       }
     });
-  });
+  }
+
+  openSheet(`${isEdit ? "Edit" : "Add"} ${activeSection === "bank" ? "Bank Account" : "Asset"}`, renderAssetForm);
 }
 
 /* ==================== DEBT TAB ==================== */
