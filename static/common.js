@@ -326,6 +326,21 @@ function getDebtPaymentPreset(debt, mode) {
   return null;
 }
 
+function computeBudgetGaugeState(expenses, budget) {
+  const b = Number(budget || 0);
+  if (!Number.isFinite(b) || b <= 0) {
+    return { hasBudget: false, remainingPct: 0, tone: "none" };
+  }
+  const spent = Math.max(0, Number(expenses || 0));
+  const remaining = b - spent;
+  const remainingPct = Math.max(0, Math.min(100, Math.round((remaining / b) * 100)));
+  let tone = "healthy";
+  if (remaining <= 0 || remainingPct === 0) tone = "empty";
+  else if (remainingPct <= 20) tone = "low";
+  else if (remainingPct <= 50) tone = "mid";
+  return { hasBudget: true, remainingPct, tone };
+}
+
 function formatFriendlyDate(dateStr) {
   if (!dateStr) return "";
   const today = getLocalTodayIso();
