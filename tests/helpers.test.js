@@ -165,3 +165,46 @@ describe("budget cycle_month helpers", () => {
     assert.equal(h.isSalaryCategory("income", "Freelance"), false);
   });
 });
+
+describe("computeMonthRolloverSummary", () => {
+  it("rolls over prior cycle_month balance without double-counting shifted salary", () => {
+    const txs = [
+      { date: "2026-12-30", cycle_month: null, type: "income", amount: 1459 },
+      { date: "2026-12-30", cycle_month: "2027-01", type: "income", amount: 423792 },
+      { date: "2026-12-15", cycle_month: null, type: "expense", amount: 459 },
+      { date: "2026-12-20", cycle_month: null, type: "withdrawal", amount: 5000 },
+      { date: "2027-01-01", cycle_month: null, type: "expense", amount: 42578 },
+      { date: "2027-02-01", cycle_month: null, type: "expense", amount: 999 },
+    ];
+
+    const jan = h.computeMonthRolloverSummary(txs, "2027-01");
+    assert.equal(jan.opening_rollover, 1000);
+    assert.equal(jan.income, 423792);
+    assert.equal(jan.expenses, 42578);
+    assert.equal(jan.net, 381214);
+    assert.equal(jan.closing_balance, 382214);
+    assert.equal(jan.periodTx.length, 2);
+  });
+
+  it("handles negative rollover, all-time mode, and float rounding", () => {
+    const txs = [
+      { date: "2026-11-10", type: "income", amount: 0.1 },
+      { date: "2026-11-12", type: "income", amount: 0.2 },
+      { date: "2026-11-20", type: "expense", amount: 100 },
+      { date: "2026-12-05", type: "income", amount: 250 },
+    ];
+
+    const dec = h.computeMonthRolloverSummary(txs, "2026-12");
+    assert.equal(dec.opening_rollover, -99.7);
+    assert.equal(dec.income, 250);
+    assert.equal(dec.expenses, 0);
+    assert.equal(dec.closing_balance, 150.3);
+
+    const all = h.computeMonthRolloverSummary(txs, "all");
+    assert.equal(all.opening_rollover, 0);
+    assert.equal(all.income, 250.3);
+    assert.equal(all.expenses, 100);
+    assert.equal(all.closing_balance, 150.3);
+    assert.equal(all.periodTx.length, 4);
+  });
+});

@@ -161,6 +161,54 @@ function isSalaryCategory(type, category) {
   return type === "income" && String(category || "").trim().toLowerCase() === "salary";
 }
 
+function computeMonthRolloverSummary(transactions, monthKey) {
+  const allTx = Array.isArray(transactions) ? transactions : [];
+  const isAll = !monthKey || monthKey === "all" || !isValidMonthKey(monthKey);
+
+  let opening = 0;
+  let income = 0;
+  let expenses = 0;
+  const periodTx = [];
+
+  for (const tx of allTx) {
+    if (!tx) continue;
+    const amt = Number(tx.amount) || 0;
+    if (isAll) {
+      periodTx.push(tx);
+      if (tx.type === "income") income += amt;
+      else if (tx.type === "expense") expenses += amt;
+      continue;
+    }
+
+    const cm = getTxCycleMonth(tx);
+    if (!isValidMonthKey(cm)) continue;
+
+    if (cm < monthKey) {
+      if (tx.type === "income") opening += amt;
+      else if (tx.type === "expense") opening -= amt;
+    } else if (cm === monthKey) {
+      periodTx.push(tx);
+      if (tx.type === "income") income += amt;
+      else if (tx.type === "expense") expenses += amt;
+    }
+  }
+
+  const opening_rollover = isAll ? 0 : roundMoney(opening);
+  const monthIncome = roundMoney(income);
+  const monthExpenses = roundMoney(expenses);
+  const net = roundMoney(monthIncome - monthExpenses);
+  const closing_balance = roundMoney(opening_rollover + monthIncome - monthExpenses);
+
+  return {
+    periodTx,
+    opening_rollover,
+    income: monthIncome,
+    expenses: monthExpenses,
+    net,
+    closing_balance,
+  };
+}
+
 function shiftMonthKey(monthKey, delta) {
   const [yStr, mStr] = String(monthKey || getCurrentMonthKey()).split("-");
   const date = new Date(Number(yStr), Number(mStr) - 1 + delta, 1);
