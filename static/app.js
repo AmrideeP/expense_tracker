@@ -365,11 +365,9 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
     ? "Transfer"
     : "Food";
   let selectedAccount = isEdit
-    ? existing.type === "withdrawal"
-      ? ""
-      : existing.account_id || defaultAccountId || "cash"
+    ? existing.account_id || (existing.type === "withdrawal" ? String(defaultBankId || "") : defaultAccountId || "cash")
     : txType === "withdrawal"
-    ? ""
+    ? String(defaultBankId || "")
     : txType === "transfer"
     ? String(defaultBankId || "")
     : defaultAccountId || "cash";
@@ -554,10 +552,10 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
           </div>
 
           ${
-            !isTransfer && txType !== "withdrawal"
+            !isTransfer
               ? `
                 <div>
-                  <span class="field-label">Payment Account</span>
+                  <span class="field-label">${txType === "withdrawal" ? "Withdraw From Bank Account" : "Payment Account"}</span>
                   <div class="chips-row">
                     ${banks
                       .map(
@@ -568,9 +566,18 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
                     `
                       )
                       .join("")}
-                    <button type="button" class="chip ${selectedAccount === "cash" ? "active" : ""}" data-acct-pick="cash">
-                      💵 Cash
-                    </button>
+                    ${
+                      txType !== "withdrawal"
+                        ? `<button type="button" class="chip ${selectedAccount === "cash" ? "active" : ""}" data-acct-pick="cash">
+                            💵 Cash
+                          </button>`
+                        : ""
+                    }
+                    ${
+                      txType === "withdrawal" && !banks.length
+                        ? `<span style="font-size:0.8rem;color:var(--muted);">No bank account added yet in Wallet → Assets.</span>`
+                        : ""
+                    }
                   </div>
                 </div>
               `
@@ -651,9 +658,13 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
               : txType === "transfer"
               ? "Transfer"
               : "Food";
-          if (txType === "withdrawal") selectedAccount = "";
-          else if (txType === "transfer") ensureTransferBanks();
-          else if (!selectedAccount) selectedAccount = defaultAccountId || "cash";
+          if (txType === "withdrawal") {
+            if (!selectedAccount || selectedAccount === "cash") selectedAccount = String(defaultBankId || "");
+          } else if (txType === "transfer") {
+            ensureTransferBanks();
+          } else if (!selectedAccount) {
+            selectedAccount = defaultAccountId || "cash";
+          }
           renderSheetContent();
         });
       });
@@ -805,7 +816,7 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
               category,
               description,
               date: entryDate,
-              account_id: txType === "withdrawal" ? "" : selectedAccount,
+              account_id: selectedAccount,
               to_account_id: isTransfer ? selectedToAccount : "",
               cycle_month: cycleOverride,
             }),

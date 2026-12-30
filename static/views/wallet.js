@@ -619,7 +619,7 @@ function openDebtPaymentSheet(debt) {
 async function renderFixedTab(subview) {
   const mk = AppStore.selectedMonth === "all" ? getCurrentMonthKey() : AppStore.selectedMonth;
   const data = await AppStore.loadFixed(mk);
-  const items = data.items || [];
+  const items = sortFixedExpenses(data.items || []);
   const totalFixed = Number(data.total_monthly || 0);
   const paidTotal = Number(data.completed_total || 0);
 
