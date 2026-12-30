@@ -2,7 +2,7 @@
 
 const ActivityState = {
   search: "",
-  typeFilter: "all", // all | expense | income | withdrawal | deleted
+  typeFilter: "all", // all | expense | in_budget | income | withdrawal | transfer | deleted
 };
 
 function getActivityFilteredList() {
@@ -21,7 +21,11 @@ function getActivityFilteredList() {
 
   let listItems = isDeletedTab ? deletedList : periodTx;
   if (!isDeletedTab && ActivityState.typeFilter !== "all") {
-    listItems = listItems.filter((t) => t.type === ActivityState.typeFilter);
+    if (ActivityState.typeFilter === "in_budget") {
+      listItems = listItems.filter((t) => t.type === "expense" && t.include_in_budget !== false);
+    } else {
+      listItems = listItems.filter((t) => t.type === ActivityState.typeFilter);
+    }
   }
   if (query) {
     listItems = listItems.filter((t) => {
@@ -100,9 +104,21 @@ function renderActivityListOnly(container) {
       if (!groups.has(d)) groups.set(d, []);
       groups.get(d).push(tx);
     }
-    listHtml = Array.from(groups.entries())
-      .map(
-        ([dateStr, items]) => `
+    const isInBudgetTab = ActivityState.typeFilter === "in_budget";
+    const inBudgetTotal = isInBudgetTab
+      ? roundMoney(sorted.reduce((s, t) => s + Number(t.amount || 0), 0))
+      : 0;
+    const summaryBanner = isInBudgetTab
+      ? `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-radius:var(--radius-sm);background:var(--surface-2);font-size:0.82rem;">
+          <span style="color:var(--muted);font-weight:600;">In-budget total (${sorted.length})</span>
+          <span class="tabular" style="font-weight:800;color:var(--expense);">-${formatCurrency(inBudgetTotal)}</span>
+        </div>`
+      : "";
+    listHtml =
+      summaryBanner +
+      Array.from(groups.entries())
+        .map(
+          ([dateStr, items]) => `
         <div>
           <div class="tx-group-header">${escapeHtml(formatFriendlyDate(dateStr))}</div>
           <div class="tx-list">
@@ -110,8 +126,8 @@ function renderActivityListOnly(container) {
           </div>
         </div>
       `
-      )
-      .join("");
+        )
+        .join("");
   }
 
   listSlot.innerHTML = listHtml;
@@ -214,6 +230,7 @@ function renderActivityView(container) {
     <div class="chips-row" role="tablist" aria-label="Filter transactions">
       <button type="button" class="chip ${ActivityState.typeFilter === "all" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "all"}" data-filter="all">All</button>
       <button type="button" class="chip ${ActivityState.typeFilter === "expense" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "expense"}" data-filter="expense">Expenses</button>
+      <button type="button" class="chip ${ActivityState.typeFilter === "in_budget" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "in_budget"}" data-filter="in_budget">In Budget</button>
       <button type="button" class="chip ${ActivityState.typeFilter === "income" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "income"}" data-filter="income">Income</button>
       <button type="button" class="chip ${ActivityState.typeFilter === "withdrawal" ? "active" : ""}" role="tab" aria-selected="${ActivityState.typeFilter === "withdrawal"}" data-filter="withdrawal">Cash</button>
       ${
