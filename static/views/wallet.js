@@ -515,6 +515,10 @@ function openDebtPaymentSheet(debt) {
           <label class="field-label" for="dp-date">Date</label>
           <input class="input" id="dp-date" type="date" required value="${getLocalTodayIso()}" />
         </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="dp-include-budget" checked style="width:16px;height:16px;accent-color:var(--primary);" />
+          Include in monthly budget
+        </label>
         <button type="submit" class="btn btn-primary btn-block" id="dp-submit-btn">Record Payment & Log Expense</button>
       </form>
     `;
@@ -602,6 +606,7 @@ function openDebtPaymentSheet(debt) {
             amount,
             date: body.querySelector("#dp-date").value,
             account_id,
+            include_in_budget: Boolean(body.querySelector("#dp-include-budget")?.checked),
           }),
         });
         closeSheet();
@@ -659,7 +664,7 @@ async function renderFixedTab(subview) {
                         ${escapeHtml(item.name)}
                         ${isDone ? `<span class="badge badge-income" style="margin-left:6px;">Paid</span>` : `<span class="badge badge-warning" style="margin-left:6px;">Due ${ordinalDay(item.due_day)}</span>`}
                       </div>
-                      <div class="entity-sub">${escapeHtml(item.category)}${item.account_id ? ` · ${escapeHtml(AppStore.getAccountName(item.account_id))}` : ""}</div>
+                      <div class="entity-sub">${escapeHtml(item.category)}${item.account_id ? ` · ${escapeHtml(AppStore.getAccountName(item.account_id))}` : ""}${item.include_in_budget === false ? ` · Off budget` : ""}</div>
                     </div>
                     <div class="entity-amount tabular">${formatCurrency(item.amount)}</div>
                   </div>
@@ -770,6 +775,10 @@ function openFixedSheet(monthKey, existing = null) {
           <label class="field-label" for="ff-notes">Notes</label>
           <input class="input" id="ff-notes" value="${escapeHtml(existing?.notes || "")}" placeholder="Optional" />
         </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="ff-include-budget" ${existing && existing.include_in_budget === false ? "" : "checked"} style="width:16px;height:16px;accent-color:var(--primary);" />
+          Include in monthly budget
+        </label>
         <button type="submit" class="btn btn-primary btn-block">${isEdit ? "Save Changes" : "Save Bill"}</button>
       </form>
     `;
@@ -794,6 +803,7 @@ function openFixedSheet(monthKey, existing = null) {
             category: body.querySelector("#ff-cat").value.trim() || "Bills",
             account_id: body.querySelector("#ff-acct").value,
             notes: body.querySelector("#ff-notes").value.trim(),
+            include_in_budget: Boolean(body.querySelector("#ff-include-budget")?.checked),
             month: monthKey,
           }),
         });
@@ -833,7 +843,7 @@ async function renderWishlistTab(subview) {
             <div class="entity-top">
               <div>
                 <div class="entity-title">${escapeHtml(item.name)}</div>
-                <div class="entity-sub">${escapeHtml(item.category)}${item.notes ? ` · ${escapeHtml(item.notes)}` : ""}</div>
+                <div class="entity-sub">${escapeHtml(item.category)}${item.notes ? ` · ${escapeHtml(item.notes)}` : ""}${item.include_in_budget === false ? ` · Off budget` : ""}</div>
               </div>
               <div class="entity-amount tabular">${formatCurrency(item.estimated_amount)}</div>
             </div>
@@ -937,6 +947,10 @@ function openWishlistSheet() {
           <label class="field-label" for="wf-notes">Notes</label>
           <input class="input" id="wf-notes" placeholder="Optional" />
         </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="wf-include-budget" checked style="width:16px;height:16px;accent-color:var(--primary);" />
+          Include in monthly budget
+        </label>
         <button type="submit" class="btn btn-primary btn-block">Add to Wishlist</button>
       </form>
     `;
@@ -958,6 +972,7 @@ function openWishlistSheet() {
             estimated_amount,
             category: body.querySelector("#wf-cat").value.trim() || "Shopping",
             notes: body.querySelector("#wf-notes").value.trim(),
+            include_in_budget: Boolean(body.querySelector("#wf-include-budget")?.checked),
           }),
         });
         closeSheet();

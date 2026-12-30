@@ -1013,6 +1013,7 @@ window.SupabaseApi = {
       const debtId = decodeURIComponent(path.replace("/api/debts/payments/", ""));
       const amount = sbRound(body.amount);
       const accountId = String(body.account_id || "").trim();
+      const includeInBudget = body.include_in_budget !== false;
       await callRpcOrFallback(
         "record_debt_payment",
         {
@@ -1020,6 +1021,7 @@ window.SupabaseApi = {
           p_amount: amount,
           p_date: body.date,
           p_account_id: accountId,
+          p_include_in_budget: includeInBudget,
         },
         async () => {
           const uid = await getCurrentUserId();
@@ -1039,6 +1041,7 @@ window.SupabaseApi = {
               description: `${debt.name} Payment`,
               amount,
               account_id: accountId,
+              include_in_budget: includeInBudget,
             }),
           });
           const { error: pErr } = await sb.from("debt_payments").insert({
@@ -1084,6 +1087,7 @@ window.SupabaseApi = {
         due_day: Math.max(1, Math.min(31, Number(body.due_day || 1))),
         account_id: body.account_id || "",
         notes: body.notes || "",
+        include_in_budget: body.include_in_budget !== false,
       });
       if (error) throw new Error(error.message);
       return getFixedSummary(body.month);
@@ -1099,6 +1103,7 @@ window.SupabaseApi = {
           due_day: Math.max(1, Math.min(31, Number(body.due_day || 1))),
           account_id: body.account_id || "",
           notes: body.notes || "",
+          include_in_budget: body.include_in_budget !== false,
         })
         .eq("id", fixedId);
       if (error) throw new Error(error.message);
@@ -1132,6 +1137,7 @@ window.SupabaseApi = {
                 description: item.name,
                 amount: Number(item.amount),
                 account_id: item.account_id || "",
+                include_in_budget: item.include_in_budget !== false,
               }),
             });
             const { error: linkErr } = await sb
@@ -1193,6 +1199,7 @@ window.SupabaseApi = {
         category: body.category || "Shopping",
         estimated_amount: sbRound(body.estimated_amount),
         notes: body.notes || "",
+        include_in_budget: body.include_in_budget !== false,
       });
       if (error) throw new Error(error.message);
       return getWishlistSummary();
@@ -1215,6 +1222,7 @@ window.SupabaseApi = {
               description: item.name,
               amount: Number(item.estimated_amount),
               account_id: "",
+              include_in_budget: item.include_in_budget !== false,
             }),
           });
           const { error: uErr } = await sb
