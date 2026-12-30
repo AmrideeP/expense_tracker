@@ -284,3 +284,16 @@ describe("getDebtPaymentPreset", () => {
     assert.equal(h.getDebtPaymentPreset(zeroRoi, "full"), 17000);
   });
 });
+
+describe("computeBudgetGaugeState", () => {
+  it("drains like a fuel gauge from green to amber to red as budget approaches 0", () => {
+    const check = (exp, bud) => ({ ...h.computeBudgetGaugeState(exp, bud) });
+    assert.deepEqual(check(10000, 0), { hasBudget: false, remainingPct: 0, tone: "none" });
+    assert.deepEqual(check(0, 50000), { hasBudget: true, remainingPct: 100, tone: "healthy" });
+    assert.deepEqual(check(20000, 50000), { hasBudget: true, remainingPct: 60, tone: "healthy" });
+    assert.deepEqual(check(30000, 50000), { hasBudget: true, remainingPct: 40, tone: "mid" });
+    assert.deepEqual(check(43000, 50000), { hasBudget: true, remainingPct: 14, tone: "low" });
+    assert.deepEqual(check(50000, 50000), { hasBudget: true, remainingPct: 0, tone: "empty" });
+    assert.deepEqual(check(60000, 50000), { hasBudget: true, remainingPct: 0, tone: "empty" });
+  });
+});

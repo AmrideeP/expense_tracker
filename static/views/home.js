@@ -195,6 +195,21 @@ function renderHomeView(container) {
   const assetsSnap = computeAssetsCardValues(AppStore.assetsData);
   const debtSnap = computeDebtCardValues(AppStore.debtsData);
   const fmtOrDash = (val) => (val === null ? "—" : formatCurrency(val));
+  const initialBanks = sortBankAccounts(
+    (AppStore.assetsData && AppStore.assetsData.bank_accounts) || data.bank_accounts || []
+  );
+  const defaultBank = initialBanks.find((b) => b.is_default) || initialBanks[0] || null;
+  const gauge =
+    monthKey === "all"
+      ? { hasBudget: false, remainingPct: 0, tone: "none" }
+      : computeBudgetGaugeState(expenses, budget);
+  const fillClasses = [
+    "bank-liquid-fill",
+    gauge.remainingPct <= 1 ? "is-empty" : "",
+    gauge.remainingPct >= 99 ? "is-full" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   container.innerHTML = `
     <div class="month-switcher">
@@ -211,11 +226,21 @@ function renderHomeView(container) {
               <div class="hero-label">${monthKey === "all" ? "Total Net Balance" : `${escapeHtml(formatMonthLabel(monthKey))} Balance`}</div>
             </div>
             <div class="hero-balance tabular">${formatCurrency(balance)}</div>
-            ${
-              monthKey !== "all"
-                ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
-                : ""
-            }
+            <div class="hero-pills-row">
+              ${
+                monthKey !== "all"
+                  ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
+                  : ""
+              }
+              ${
+                defaultBank
+                  ? `<button type="button" class="bank-liquid-pill tabular tone-${gauge.tone}" id="hc-default-bank-pill" title="View in Wallet → Assets${gauge.hasBudget ? ` (${gauge.remainingPct}% budget left)` : ""}">
+                      ${gauge.hasBudget ? `<span class="${fillClasses}" style="width:${gauge.remainingPct}%;"></span>` : ""}
+                      <span class="bank-liquid-content">🏦 <span id="hc-default-bank-label">${escapeHtml(defaultBank.name)}: ${escapeHtml(formatCurrency(defaultBank.amount))}</span></span>
+                    </button>`
+                  : ""
+              }
+            </div>
           </div>
           <div>
             <div class="hero-stats">
@@ -401,6 +426,11 @@ function renderHomeView(container) {
     navigateTo("wallet");
   });
 
+  container.querySelector("#hc-default-bank-pill")?.addEventListener("click", () => {
+    AppStore.walletTab = "assets";
+    navigateTo("wallet");
+  });
+
   container.querySelector("#home-to-debt")?.addEventListener("click", () => {
     AppStore.walletTab = "debt";
     navigateTo("wallet");
@@ -511,6 +541,12 @@ function renderHomeView(container) {
         }
         if (elBanks) elBanks.textContent = formatCurrency(a.bankTotal);
         if (elInv) elInv.textContent = formatCurrency(a.investmentsTotal);
+        const freshBanks = sortBankAccounts(freshAssets.bank_accounts || []);
+        const freshDef = freshBanks.find((b) => b.is_default) || freshBanks[0] || null;
+        const elDefLabel = container.querySelector("#hc-default-bank-label");
+        if (freshDef && elDefLabel) {
+          elDefLabel.textContent = `${freshDef.name}: ${formatCurrency(freshDef.amount)}`;
+        }
       }
       const d = computeDebtCardValues(freshDebts);
       if (d) {
