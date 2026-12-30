@@ -40,30 +40,29 @@ async function renderWalletView(container) {
 
 /* ==================== ASSETS TAB ==================== */
 async function renderAssetsTab(subview) {
-  const [data, debtsData] = await Promise.all([
-    AppStore.loadAssets(),
-    AppStore.debtsData ? Promise.resolve(AppStore.debtsData) : AppStore.loadDebts(),
-  ]);
+  const data = await AppStore.loadAssets();
 
   const banks = sortBankAccounts(data.bank_accounts);
   const investments = data.investments || [];
   const items = [...banks, ...investments];
-  const totalAssets = Number(data.total_assets ?? 0);
-  const totalDebt = Number(data.total_debt ?? debtsData.total_due ?? 0);
-  const netWorth = Number(data.net_worth ?? roundMoney(totalAssets - totalDebt));
+  const bankTotal = Number(data.bank_total ?? roundMoney(banks.reduce((s, b) => s + Number(b.amount || 0), 0)));
+  const investmentsTotal = Number(
+    data.investments_total ?? roundMoney(investments.reduce((s, a) => s + Number(a.amount || 0), 0))
+  );
+  const totalAssets = Number(data.total_assets ?? roundMoney(bankTotal + investmentsTotal));
 
   subview.innerHTML = `
-    <section class="hero-card">
-      <div class="hero-label">Net Worth (Assets − Debt)</div>
-      <div class="hero-balance tabular">${formatCurrency(netWorth)}</div>
+    <section class="hero-card assets-hero">
+      <div class="hero-label">Total Assets</div>
+      <div class="hero-balance tabular">${formatCurrency(totalAssets)}</div>
       <div class="hero-stats">
         <div class="hero-stat-pill">
-          <div class="hero-stat-label">Total Assets</div>
-          <div class="hero-stat-value tabular">${formatCurrency(totalAssets)}</div>
+          <div class="hero-stat-label">Savings Accounts</div>
+          <div class="hero-stat-value tabular">${formatCurrency(bankTotal)}</div>
         </div>
         <div class="hero-stat-pill">
-          <div class="hero-stat-label">Total Debt</div>
-          <div class="hero-stat-value tabular">${formatCurrency(totalDebt)}</div>
+          <div class="hero-stat-label">Investments</div>
+          <div class="hero-stat-value tabular">${formatCurrency(investmentsTotal)}</div>
         </div>
       </div>
     </section>
@@ -265,20 +264,13 @@ async function renderDebtTab(subview) {
   ]);
   const debts = data.debts || [];
   const totalDue = Number(data.total_due || 0);
-  const totalEmi = Number(data.total_emi || 0);
   const txList = (AppStore.txData && AppStore.txData.transactions) || [];
   const txById = new Map(txList.map((t) => [String(t.id), t]));
 
   subview.innerHTML = `
-    <section class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-      <div>
-        <div class="field-label" style="margin-bottom:2px;">Total Debt Due</div>
-        <div class="tabular" style="font-size:1.3rem;font-weight:800;color:var(--expense);">${formatCurrency(totalDue)}</div>
-      </div>
-      <div>
-        <div class="field-label" style="margin-bottom:2px;">Monthly EMI</div>
-        <div class="tabular" style="font-size:1.3rem;font-weight:800;">${formatCurrency(totalEmi)}</div>
-      </div>
+    <section class="card">
+      <div class="field-label" style="margin-bottom:2px;">Total Debt Due</div>
+      <div class="tabular" style="font-size:1.3rem;font-weight:800;color:var(--expense);">${formatCurrency(totalDue)}</div>
     </section>
 
     <div class="section-header" style="margin-bottom:0;">
