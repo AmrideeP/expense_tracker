@@ -9,13 +9,11 @@ function renderStatsView(container) {
   const data = AppStore.txData || { transactions: [] };
   const monthKey = AppStore.selectedMonth;
   const allTx = data.transactions || [];
-  const periodTx =
-    monthKey === "all"
-      ? allTx
-      : allTx.filter((t) => getTxCycleMonth(t) === monthKey);
+  const summary = computeMonthRolloverSummary(allTx, monthKey);
+  const periodTx = summary.periodTx;
 
-  const totalIncome = roundMoney(periodTx.filter((t) => t.type === "income").reduce((s, t) => s + Number(t.amount), 0));
-  const totalExpenses = roundMoney(periodTx.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0));
+  const totalIncome = summary.income;
+  const totalExpenses = summary.expenses;
 
   // Build breakdown items
   let items = [];
@@ -24,6 +22,7 @@ function renderStatsView(container) {
       { key: "expense", name: "Expenses", color: "#ef4444", emoji: "💸" },
       { key: "income", name: "Income", color: "#10b981", emoji: "💰" },
       { key: "withdrawal", name: "Cash Withdrawals", color: "#f59e0b", emoji: "💵" },
+      { key: "transfer", name: "Bank Transfers", color: "#6366f1", emoji: "⇄" },
     ];
     items = typeDefs
       .map((td) => {
@@ -243,6 +242,23 @@ function renderStatsView(container) {
           .join("")}
       </div>
     </section>
+
+    ${
+      monthKey !== "all"
+        ? `
+          <section class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <div class="field-label" style="margin-bottom:2px;">Opening Rollover</div>
+              <div class="tabular" style="font-size:1.15rem;font-weight:800;">${summary.opening_rollover >= 0 ? "" : "-"}${formatCurrency(Math.abs(summary.opening_rollover))}</div>
+            </div>
+            <div>
+              <div class="field-label" style="margin-bottom:2px;">Closing Balance</div>
+              <div class="tabular" style="font-size:1.15rem;font-weight:800;color:${summary.closing_balance >= 0 ? "var(--income)" : "var(--expense)"};">${formatCurrency(summary.closing_balance)}</div>
+            </div>
+          </section>
+        `
+        : ""
+    }
   `;
 
   container.querySelector("#stats-prev-month")?.addEventListener("click", () => {

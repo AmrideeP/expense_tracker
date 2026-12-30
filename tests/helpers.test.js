@@ -165,3 +165,91 @@ describe("budget cycle_month helpers", () => {
     assert.equal(h.isSalaryCategory("income", "Freelance"), false);
   });
 });
+
+describe("computeMonthRolloverSummary", () => {
+  it("rolls over prior cycle_month balance without double-counting shifted salary", () => {
+    const txs = [
+      { date: "2026-12-30", cycle_month: null, type: "income", amount: 1459 },
+      { date: "2026-12-30", cycle_month: "2027-01", type: "income", amount: 423792 },
+      { date: "2026-12-15", cycle_month: null, type: "expense", amount: 459 },
+      { date: "2026-12-20", cycle_month: null, type: "withdrawal", amount: 5000 },
+      { date: "2027-01-01", cycle_month: null, type: "expense", amount: 42578 },
+      { date: "2027-02-01", cycle_month: null, type: "expense", amount: 999 },
+    ];
+
+    const jan = h.computeMonthRolloverSummary(txs, "2027-01");
+    assert.equal(jan.opening_rollover, 1000);
+    assert.equal(jan.income, 423792);
+    assert.equal(jan.expenses, 42578);
+    assert.equal(jan.net, 381214);
+    assert.equal(jan.closing_balance, 382214);
+    assert.equal(jan.periodTx.length, 2);
+  });
+
+  it("handles negative rollover, all-time mode, and float rounding", () => {
+    const txs = [
+      { date: "2026-11-10", type: "income", amount: 0.1 },
+      { date: "2026-11-12", type: "income", amount: 0.2 },
+      { date: "2026-11-20", type: "expense", amount: 100 },
+      { date: "2026-12-05", type: "income", amount: 250 },
+    ];
+
+    const dec = h.computeMonthRolloverSummary(txs, "2026-12");
+    assert.equal(dec.opening_rollover, -99.7);
+    assert.equal(dec.income, 250);
+    assert.equal(dec.expenses, 0);
+    assert.equal(dec.closing_balance, 150.3);
+
+    const all = h.computeMonthRolloverSummary(txs, "all");
+    assert.equal(all.opening_rollover, 0);
+    assert.equal(all.income, 250.3);
+    assert.equal(all.expenses, 100);
+    assert.equal(all.closing_balance, 150.3);
+    assert.equal(all.periodTx.length, 4);
+  });
+});
+
+describe("sortBankAccounts", () => {
+  it("places default bank account first while preserving relative order", () => {
+    const accounts = [
+      { id: "1", name: "ICICI", is_default: false },
+      { id: "2", name: "HDFC", is_default: true },
+      { id: "3", name: "SBI", is_default: false },
+    ];
+    const sorted = h.sortBankAccounts(accounts);
+    assert.deepEqual(
+      Array.from(sorted.map((a) => a.name)),
+      ["HDFC", "ICICI", "SBI"]
+    );
+    // Does not mutate input array
+    assert.deepEqual(
+      accounts.map((a) => a.name),
+      ["ICICI", "HDFC", "SBI"]
+    );
+  });
+
+  it("handles empty or null input safely", () => {
+    assert.equal(h.sortBankAccounts(null).length, 0);
+    assert.equal(h.sortBankAccounts([]).length, 0);
+  });
+});
+
+describe("bank transfer handling", () => {
+  it("excludes transfer entries from income, expenses, rollover, and closing balance", () => {
+    const txs = [
+      { date: "2026-12-30", type: "income", amount: 1459 },
+      { date: "2026-12-31", type: "transfer", amount: 1000 },
+      { date: "2027-01-01", type: "income", amount: 50000 },
+      { date: "2027-01-02", type: "transfer", amount: 25000 },
+      { date: "2027-01-05", type: "expense", amount: 20000 },
+    ];
+    const jan = h.computeMonthRolloverSummary(txs, "2027-01");
+    assert.equal(jan.opening_rollover, 1459);
+    assert.equal(jan.income, 50000);
+    assert.equal(jan.expenses, 20000);
+    assert.equal(jan.closing_balance, 31459);
+
+    const meta = h.getCategoryMeta("Transfer", "transfer");
+    assert.equal(meta.emoji, "⇄");
+  });
+});

@@ -335,16 +335,25 @@ function openProfileSheet() {
 function openAddTransactionSheet(initialType = "expense", existing = null) {
   const isEdit = Boolean(existing);
   const data = AppStore.txData || {};
-  const banks = data.bank_accounts || [];
-  const defaultAccountId = data.default_account_id || (banks[0] ? String(banks[0].id) : "cash");
+  const banks = sortBankAccounts(data.bank_accounts);
+  const canTransfer = banks.length >= 2;
+  const defaultBankId =
+    (banks.find((b) => String(b.id) === String(data.default_account_id)) || banks[0] || {}).id || "";
+  const defaultAccountId = defaultBankId ? String(defaultBankId) : "cash";
 
-  let txType = isEdit ? existing.type : initialType;
+  let txType = isEdit
+    ? existing.type
+    : initialType === "transfer" && !canTransfer
+    ? "expense"
+    : initialType;
   let selectedCategory = isEdit
     ? existing.category || "Other"
     : txType === "income"
     ? "Salary"
     : txType === "withdrawal"
     ? "Cash"
+    : txType === "transfer"
+    ? "Transfer"
     : "Food";
   let selectedAccount = isEdit
     ? existing.type === "withdrawal"
@@ -352,7 +361,16 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
       : existing.account_id || defaultAccountId || "cash"
     : txType === "withdrawal"
     ? ""
+    : txType === "transfer"
+    ? String(defaultBankId || "")
     : defaultAccountId || "cash";
+  let selectedToAccount = isEdit && existing.type === "transfer"
+    ? String(existing.to_account_id || "")
+    : "";
+  if (!selectedToAccount && canTransfer) {
+    const other = banks.find((b) => String(b.id) !== String(selectedAccount));
+    selectedToAccount = other ? String(other.id) : "";
+  }
   let selectedDate = isEdit ? existing.date || getLocalTodayIso() : getLocalTodayIso();
   let selectedCycleMonth = isEdit
     ? getTxCycleMonth(existing)
@@ -361,8 +379,37 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
   let descriptionDraft = isEdit ? existing.description || "" : "";
   let amountDraft = isEdit ? formatIndianInput(String(existing.amount || "")) : "";
 
-  openSheet(isEdit ? "Edit Transaction" : "Add Transaction", (body) => {
+  function ensureTransferBanks() {
+    if (!banks.length) {
+      selectedAccount = "";
+      selectedToAccount = "";
+      return;
+    }
+    if (!banks.some((b) => String(b.id) === String(selectedAccount))) {
+      selectedAccount = String(defaultBankId || banks[0].id);
+    }
+    if (
+      !banks.some((b) => String(b.id) === String(selectedToAccount)) ||
+      String(selectedToAccount) === String(selectedAccount)
+    ) {
+      const other = banks.find((b) => String(b.id) !== String(selectedAccount));
+      selectedToAccount = other ? String(other.id) : "";
+    }
+  }
+
+  openSheet(
+    isEdit
+      ? existing.type === "transfer"
+        ? "Edit Transfer"
+        : "Edit Transaction"
+      : initialType === "transfer" && canTransfer
+      ? "Fund Transfer"
+      : "Add Transaction",
+    (body) => {
     function renderSheetContent() {
+      const isTransfer = txType === "transfer";
+      if (isTransfer) ensureTransferBanks();
+      const showTransferTab = canTransfer || (isEdit && existing.type === "transfer");
       const cats =
         txType === "income"
           ? INCOME_CATEGORIES
@@ -376,6 +423,7 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
       const nextMonth = isValidMonthKey(dateMonth) ? shiftMonthKey(dateMonth, 1) : "";
       const showSalaryPrompt =
         !isEdit &&
+        !isTransfer &&
         isSalaryCategory(txType, selectedCategory) &&
         nextMonth &&
         selectedCycleMonth !== nextMonth;
@@ -386,6 +434,11 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
             <button type="button" class="segmented-btn ${txType === "expense" ? "active" : ""}" role="tab" aria-selected="${txType === "expense"}" data-txtype="expense">Expense</button>
             <button type="button" class="segmented-btn ${txType === "income" ? "active" : ""}" role="tab" aria-selected="${txType === "income"}" data-txtype="income">Income</button>
             <button type="button" class="segmented-btn ${txType === "withdrawal" ? "active" : ""}" role="tab" aria-selected="${txType === "withdrawal"}" data-txtype="withdrawal">Cash</button>
+            ${
+              showTransferTab
+                ? `<button type="button" class="segmented-btn ${txType === "transfer" ? "active" : ""}" role="tab" aria-selected="${txType === "transfer"}" data-txtype="transfer">Transfer</button>`
+                : ""
+            }
           </div>
 
           <div class="amount-hero-wrap">
@@ -409,45 +462,90 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
             </div>
           </div>
 
-          <div>
-            <span class="field-label">Category</span>
-            <div class="cat-grid">
-              ${cats
-                .map(
-                  (c) => `
-                <button type="button" class="cat-tile ${selectedCategory === c.name ? "active" : ""}" data-cat-pick="${escapeHtml(c.name)}">
-                  <span class="cat-tile-emoji" style="background:${c.bg};">${c.emoji}</span>
-                  <span>${escapeHtml(c.name)}</span>
-                </button>
+          ${
+            isTransfer
+              ? `
+                <div class="insight-banner" style="padding:10px 12px;font-size:0.8rem;">
+                  <span>⇄</span>
+                  <span>Moves balance between banks only — does not count as income or expense.</span>
+                </div>
+                <div>
+                  <span class="field-label">From Bank Account (Deduct)</span>
+                  <div class="chips-row">
+                    ${banks
+                      .map(
+                        (b) => `
+                      <button type="button" class="chip ${String(selectedAccount) === String(b.id) ? "active" : ""}" data-from-acct-pick="${escapeHtml(b.id)}">
+                        🏦 ${escapeHtml(b.name)}
+                      </button>
+                    `
+                      )
+                      .join("")}
+                  </div>
+                </div>
+                <div>
+                  <span class="field-label">To Bank Account (Add)</span>
+                  <div class="chips-row">
+                    ${banks
+                      .map(
+                        (b) => `
+                      <button type="button" class="chip ${String(selectedToAccount) === String(b.id) ? "active" : ""}" data-to-acct-pick="${escapeHtml(b.id)}">
+                        🏦 ${escapeHtml(b.name)}
+                      </button>
+                    `
+                      )
+                      .join("")}
+                  </div>
+                </div>
               `
-                )
-                .join("")}
-            </div>
-            <input
-              type="text"
-              class="input"
-              id="tx-cat-custom"
-              value="${escapeHtml(selectedCategory)}"
-              placeholder="Or type custom category"
-              style="margin-top:8px;"
-              required
-            />
-          </div>
+              : `
+                <div>
+                  <span class="field-label">Category</span>
+                  <div class="cat-grid">
+                    ${cats
+                      .map(
+                        (c) => `
+                      <button type="button" class="cat-tile ${selectedCategory === c.name ? "active" : ""}" data-cat-pick="${escapeHtml(c.name)}">
+                        <span class="cat-tile-emoji" style="background:${c.bg};">${c.emoji}</span>
+                        <span>${escapeHtml(c.name)}</span>
+                      </button>
+                    `
+                      )
+                      .join("")}
+                  </div>
+                  <input
+                    type="text"
+                    class="input"
+                    id="tx-cat-custom"
+                    value="${escapeHtml(selectedCategory)}"
+                    placeholder="Or type custom category"
+                    style="margin-top:8px;"
+                    required
+                  />
+                </div>
+              `
+          }
 
           <div>
-            <label class="field-label" for="tx-desc-input">Description</label>
+            <label class="field-label" for="tx-desc-input">${isTransfer ? "Note (optional)" : "Description"}</label>
             <input
               type="text"
               class="input"
               id="tx-desc-input"
               value="${escapeHtml(descriptionDraft)}"
-              placeholder="${txType === "withdrawal" ? "e.g. ATM Withdrawal" : "What was this for?"}"
-              required
+              placeholder="${
+                txType === "withdrawal"
+                  ? "e.g. ATM Withdrawal"
+                  : isTransfer
+                  ? "e.g. Preload Home Loan account"
+                  : "What was this for?"
+              }"
+              ${isTransfer ? "" : "required"}
             />
           </div>
 
           ${
-            txType !== "withdrawal"
+            !isTransfer && txType !== "withdrawal"
               ? `
                 <div>
                   <span class="field-label">Payment Account</span>
@@ -479,33 +577,45 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
             </div>
           </div>
 
-          <div>
-            <span class="field-label">Counts Toward Month</span>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              ${
-                isValidMonthKey(dateMonth)
-                  ? `<button type="button" class="chip ${selectedCycleMonth === dateMonth ? "active" : ""}" data-cycle-pick="${dateMonth}">${escapeHtml(formatShortMonthLabel(dateMonth))}</button>`
-                  : ""
-              }
-              ${
-                nextMonth
-                  ? `<button type="button" class="chip ${selectedCycleMonth === nextMonth ? "active" : ""}" data-cycle-pick="${nextMonth}">${escapeHtml(formatShortMonthLabel(nextMonth))}</button>`
-                  : ""
-              }
-              <input type="month" class="input" id="tx-cycle-input" value="${escapeHtml(selectedCycleMonth)}" style="flex:1;min-width:130px;min-height:38px;padding:6px 10px;" />
-            </div>
-            ${
-              showSalaryPrompt
-                ? `<button type="button" id="salary-next-cycle-btn" class="insight-banner" style="width:100%;margin-top:8px;border:1px solid var(--border);cursor:pointer;text-align:left;">
-                    <span>💰</span>
-                    <span>New paycheck? Tap to start <strong>${escapeHtml(formatMonthLabel(nextMonth))}</strong> cycle</span>
-                  </button>`
-                : ""
-            }
-          </div>
+          ${
+            !isTransfer
+              ? `
+                <div>
+                  <span class="field-label">Counts Toward Month</span>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    ${
+                      isValidMonthKey(dateMonth)
+                        ? `<button type="button" class="chip ${selectedCycleMonth === dateMonth ? "active" : ""}" data-cycle-pick="${dateMonth}">${escapeHtml(formatShortMonthLabel(dateMonth))}</button>`
+                        : ""
+                    }
+                    ${
+                      nextMonth
+                        ? `<button type="button" class="chip ${selectedCycleMonth === nextMonth ? "active" : ""}" data-cycle-pick="${nextMonth}">${escapeHtml(formatShortMonthLabel(nextMonth))}</button>`
+                        : ""
+                    }
+                    <input type="month" class="input" id="tx-cycle-input" value="${escapeHtml(selectedCycleMonth)}" style="flex:1;min-width:130px;min-height:38px;padding:6px 10px;" />
+                  </div>
+                  ${
+                    showSalaryPrompt
+                      ? `<button type="button" id="salary-next-cycle-btn" class="insight-banner" style="width:100%;margin-top:8px;border:1px solid var(--border);cursor:pointer;text-align:left;">
+                          <span>💰</span>
+                          <span>New paycheck? Tap to start <strong>${escapeHtml(formatMonthLabel(nextMonth))}</strong> cycle</span>
+                        </button>`
+                      : ""
+                  }
+                </div>
+              `
+              : ""
+          }
 
           <button type="submit" class="btn btn-primary btn-block" id="tx-submit-btn">
-            ${isEdit ? "Save Changes" : `Add ${txType === "income" ? "Income" : txType === "withdrawal" ? "Cash Withdrawal" : "Expense"}`}
+            ${
+              isEdit
+                ? "Save Changes"
+                : isTransfer
+                ? "Transfer Funds"
+                : `Add ${txType === "income" ? "Income" : txType === "withdrawal" ? "Cash Withdrawal" : "Expense"}`
+            }
           </button>
         </form>
       `;
@@ -524,8 +634,16 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
       body.querySelectorAll("[data-txtype]").forEach((btn) => {
         btn.addEventListener("click", () => {
           txType = btn.getAttribute("data-txtype");
-          selectedCategory = txType === "income" ? "Salary" : txType === "withdrawal" ? "Cash" : "Food";
+          selectedCategory =
+            txType === "income"
+              ? "Salary"
+              : txType === "withdrawal"
+              ? "Cash"
+              : txType === "transfer"
+              ? "Transfer"
+              : "Food";
           if (txType === "withdrawal") selectedAccount = "";
+          else if (txType === "transfer") ensureTransferBanks();
           else if (!selectedAccount) selectedAccount = defaultAccountId || "cash";
           renderSheetContent();
         });
@@ -564,6 +682,28 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
           body.querySelectorAll("[data-acct-pick]").forEach((b) =>
             b.classList.toggle("active", b.getAttribute("data-acct-pick") === selectedAccount)
           );
+        });
+      });
+
+      body.querySelectorAll("[data-from-acct-pick]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const picked = btn.getAttribute("data-from-acct-pick");
+          if (picked === String(selectedToAccount)) {
+            selectedToAccount = selectedAccount;
+          }
+          selectedAccount = picked;
+          renderSheetContent();
+        });
+      });
+
+      body.querySelectorAll("[data-to-acct-pick]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const picked = btn.getAttribute("data-to-acct-pick");
+          if (picked === String(selectedAccount)) {
+            selectedAccount = selectedToAccount;
+          }
+          selectedToAccount = picked;
+          renderSheetContent();
         });
       });
 
@@ -614,17 +754,29 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
           amtInput.focus();
           return;
         }
-        const category = body.querySelector("#tx-cat-custom").value.trim() || "Other";
-        const description = descInput.value.trim();
+        const isTransfer = txType === "transfer";
+        const category = isTransfer
+          ? "Transfer"
+          : (body.querySelector("#tx-cat-custom")?.value.trim() || "Other");
+        const description = isTransfer
+          ? descInput.value.trim() || "Fund Transfer"
+          : descInput.value.trim();
         if (!description) {
           showToast("Description is required", true);
           return;
         }
+        if (isTransfer) {
+          if (!selectedAccount || !selectedToAccount || String(selectedAccount) === String(selectedToAccount)) {
+            showToast("Choose two different bank accounts", true);
+            return;
+          }
+        }
         const entryDate = dateInput.value || getLocalTodayIso();
-        const cycleOverride = normalizeCycleMonthOverride(entryDate, selectedCycleMonth);
+        const cycleOverride = isTransfer ? null : normalizeCycleMonthOverride(entryDate, selectedCycleMonth);
         const effectiveMonth = cycleOverride || entryDate.slice(0, 7);
         const shouldAdvanceCycle =
           !isEdit &&
+          !isTransfer &&
           isSalaryCategory(txType, category) &&
           isValidMonthKey(effectiveMonth) &&
           (!AppStore.activeCycleMonth || effectiveMonth > AppStore.activeCycleMonth) &&
@@ -645,6 +797,7 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
               description,
               date: entryDate,
               account_id: txType === "withdrawal" ? "" : selectedAccount,
+              to_account_id: isTransfer ? selectedToAccount : "",
               cycle_month: cycleOverride,
             }),
           });
@@ -664,6 +817,8 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
           renderCurrentRoute();
           if (shouldAdvanceCycle) {
             showToast(`Salary added · Started ${formatMonthLabel(effectiveMonth)} cycle`);
+          } else if (isTransfer) {
+            showToast(isEdit ? "Transfer updated!" : "Funds transferred!");
           } else if (AppStore.selectedMonth !== "all" && effectiveMonth && effectiveMonth !== AppStore.selectedMonth) {
             showToast(
               isEdit ? `Saved in ${formatMonthLabel(effectiveMonth)}` : `Added to ${formatMonthLabel(effectiveMonth)}`,

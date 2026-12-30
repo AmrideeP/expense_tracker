@@ -44,7 +44,7 @@ async function renderAssetsTab(subview) {
     AppStore.debtsData ? Promise.resolve(AppStore.debtsData) : AppStore.loadDebts(),
   ]);
 
-  const banks = data.bank_accounts || [];
+  const banks = sortBankAccounts(data.bank_accounts);
   const investments = data.investments || [];
   const items = [...banks, ...investments];
   const totalAssets = Number(data.total_assets ?? 0);
@@ -67,9 +67,16 @@ async function renderAssetsTab(subview) {
       </div>
     </section>
 
-    <div class="section-header" style="margin-bottom:0;">
+    <div class="section-header" style="margin-bottom:0;gap:8px;flex-wrap:wrap;">
       <h2 class="section-title">Bank Accounts</h2>
-      <button type="button" class="btn btn-primary btn-sm" id="add-bank-btn">+ Add Bank</button>
+      <div style="display:flex;gap:8px;align-items:center;">
+        ${
+          banks.length >= 2
+            ? `<button type="button" class="btn btn-secondary btn-sm" id="transfer-bank-btn">⇄ Transfer</button>`
+            : ""
+        }
+        <button type="button" class="btn btn-primary btn-sm" id="add-bank-btn">+ Add Bank</button>
+      </div>
     </div>
     ${
       banks.length
@@ -89,6 +96,14 @@ async function renderAssetsTab(subview) {
   `;
 
   subview.querySelector("#add-bank-btn")?.addEventListener("click", () => openAssetSheet("bank"));
+  subview.querySelector("#transfer-bank-btn")?.addEventListener("click", async () => {
+    try {
+      await AppStore.ensurePersonalLoaded();
+      openAddTransactionSheet("transfer");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
   subview.querySelector("#add-inv-btn")?.addEventListener("click", () => openAssetSheet("asset"));
 
   subview.querySelectorAll("[data-edit-asset]").forEach((btn) => {
@@ -593,7 +608,7 @@ async function renderFixedTab(subview) {
 
 function openFixedSheet(monthKey, existing = null) {
   const isEdit = Boolean(existing);
-  const banks = (AppStore.txData && AppStore.txData.bank_accounts) || [];
+  const banks = sortBankAccounts(AppStore.txData && AppStore.txData.bank_accounts);
   openSheet(isEdit ? "Edit Recurring Bill" : "Add Recurring Bill", (body) => {
     body.innerHTML = `
       <form id="fixed-form" class="form-stack">

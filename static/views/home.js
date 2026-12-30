@@ -46,14 +46,17 @@ function buildDonutSvg(items, total, size = 140, strokeWidth = 18) {
 function renderTransactionRow(tx, showActions = false) {
   const meta = getCategoryMeta(tx.category, tx.type);
   const sign = tx.type === "income" ? "+" : tx.type === "expense" ? "-" : "";
-  const acctName = AppStore.getAccountName(tx.account_id);
+  const isTransfer = tx.type === "transfer";
+  const acctName = isTransfer
+    ? `${AppStore.getAccountName(tx.account_id)} → ${AppStore.getAccountName(tx.to_account_id)}`
+    : AppStore.getAccountName(tx.account_id);
   const subParts = [escapeHtml(tx.category)];
   if (acctName) subParts.push(escapeHtml(acctName));
   subParts.push(escapeHtml(formatFriendlyDate(tx.date)));
   const dateMonth = String(tx.date || "").slice(0, 7);
   const cycleMonth = getTxCycleMonth(tx);
   const cycleBadge =
-    cycleMonth && cycleMonth !== dateMonth
+    !isTransfer && cycleMonth && cycleMonth !== dateMonth
       ? ` <span class="joint-author-badge">${escapeHtml(formatShortMonthLabel(cycleMonth))} cycle</span>`
       : "";
 
@@ -93,15 +96,14 @@ function renderHomeView(container) {
   const data = AppStore.txData || { transactions: [] };
   const monthKey = AppStore.selectedMonth;
   const allTx = data.transactions || [];
-  const filtered =
-    monthKey === "all"
-      ? allTx
-      : allTx.filter((t) => getTxCycleMonth(t) === monthKey);
-
-  const sorted = [...filtered].sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  const income = roundMoney(sorted.filter((t) => t.type === "income").reduce((s, t) => s + Number(t.amount), 0));
-  const expenses = roundMoney(sorted.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0));
-  const net = roundMoney(income - expenses);
+  const summary = computeMonthRolloverSummary(allTx, monthKey);
+  const sorted = [...summary.periodTx].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const opening = summary.opening_rollover;
+  const income = summary.income;
+  const expenses = summary.expenses;
+  const balance = summary.closing_balance;
+  const prevMonthLabel =
+    monthKey === "all" ? "" : formatShortMonthLabel(shiftMonthKey(monthKey, -1));
 
   // Category breakdown for expenses
   const catMap = new Map();
@@ -156,7 +158,12 @@ function renderHomeView(container) {
 
     <section class="hero-card">
       <div class="hero-label">${monthKey === "all" ? "Total Net Balance" : `${escapeHtml(formatMonthLabel(monthKey))} Balance`}</div>
-      <div class="hero-balance tabular">${formatCurrency(net)}</div>
+      <div class="hero-balance tabular">${formatCurrency(balance)}</div>
+      ${
+        monthKey !== "all"
+          ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
+          : ""
+      }
       <div class="hero-stats">
         <div class="hero-stat-pill">
           <div class="hero-stat-label">↓ Income</div>
