@@ -39,10 +39,25 @@ function computeJointMemberBreakdown(transactions) {
     .sort((a, b) => b.income + b.expense - (a.income + a.expense));
 }
 
+function getJointTxAccountLabel(tx) {
+  const acctId = String((tx && tx.account_id) || "").trim();
+  if (!acctId) return "";
+  if (acctId.toLowerCase() === "cash") return "Cash";
+  const banks = (AppStore.txData && AppStore.txData.bank_accounts) || [];
+  const own = banks.find((b) => String(b.id) === acctId);
+  if (own) return own.name;
+  const hh = AppStore.jointData && AppStore.jointData.household;
+  if (hh && String(hh.linked_account_id || "").trim() === acctId && hh.linked_account_name) {
+    return hh.linked_account_name;
+  }
+  return "";
+}
+
 function renderJointTransactionRow(tx, showActions = true) {
   const meta = getCategoryMeta(tx.category, tx.type);
   const sign = tx.type === "income" ? "+" : "-";
   const author = shortAuthorName(tx.added_by_name);
+  const acctLabel = getJointTxAccountLabel(tx);
 
   return `
     <div class="tx-item" data-joint-tx-id="${escapeHtml(tx.id)}">
@@ -51,6 +66,7 @@ function renderJointTransactionRow(tx, showActions = true) {
         <div class="tx-item-title">${escapeHtml(tx.description)}</div>
         <div class="tx-item-sub">
           <span>${escapeHtml(tx.category)}</span>
+          ${acctLabel ? `<span>· ${escapeHtml(acctLabel)}</span>` : ""}
           ${author ? `<span class="joint-author-badge">by ${escapeHtml(author)}</span>` : ""}
         </div>
       </div>
@@ -745,11 +761,33 @@ async function openJointBudgetSheet(jointData) {
   });
 }
 
-function openAddJointTransactionSheet(initialType = "expense", existing = null) {
+async function openAddJointTransactionSheet(initialType = "expense", existing = null) {
   const isEdit = Boolean(existing);
+  const jointData = AppStore.jointData || {};
+  const household = jointData.household || {};
+  const linkedId = String(household.linked_account_id || "").trim();
+  const linkedName = String(household.linked_account_name || "").trim();
+
+  await AppStore.ensurePersonalLoaded().catch(() => null);
+  const banks = sortBankAccounts(AppStore.txData && AppStore.txData.bank_accounts);
+  const defaultBank = banks.find((b) => b.is_default) || banks[0] || null;
+  const householdInOwnBanks = linkedId && banks.some((b) => String(b.id) === linkedId);
+  const showSharedBankChip = Boolean(linkedId && !householdInOwnBanks);
+
+  const accountChoices = [
+    ...(showSharedBankChip
+      ? [{ id: linkedId, label: linkedName || "Linked Bank", icon: "🏦" }]
+      : []),
+    ...banks.map((b) => ({ id: String(b.id), label: b.name, icon: "🏦" })),
+    { id: "cash", label: "Cash", icon: "💵" },
+  ];
+
   let txType = isEdit ? (existing.type === "income" ? "income" : "expense") : initialType === "income" ? "income" : "expense";
   let selectedCategory = isEdit ? existing.category || "Other" : txType === "income" ? "Contribution" : "Groceries";
   let selectedDate = isEdit ? existing.date || getLocalTodayIso() : getLocalTodayIso();
+  let selectedAccount = isEdit
+    ? String(existing.account_id || "").trim() || "__keep__"
+    : linkedId || (defaultBank ? String(defaultBank.id) : "cash");
   let descriptionDraft = isEdit ? existing.description || "" : "";
   let amountDraft = isEdit ? formatIndianInput(String(existing.amount || "")) : "";
 
@@ -810,6 +848,26 @@ function openAddJointTransactionSheet(initialType = "expense", existing = null) 
           </div>
 
           <div>
+            <span class="field-label">${txType === "income" ? "Received In" : "Paid From"}</span>
+            <div class="chips-row">
+              ${
+                isEdit && selectedAccount === "__keep__"
+                  ? `<button type="button" class="chip active" data-jacct-pick="__keep__">Unlinked</button>`
+                  : ""
+              }
+              ${accountChoices
+                .map(
+                  (c) => `
+                <button type="button" class="chip ${selectedAccount === c.id ? "active" : ""}" data-jacct-pick="${escapeHtml(c.id)}">
+                  ${c.icon} ${escapeHtml(c.label)}
+                </button>
+              `
+                )
+                .join("")}
+            </div>
+          </div>
+
+          <div>
             <span class="field-label">Date</span>
             <div style="display:flex;gap:8px;align-items:center;">
               <button type="button" class="chip ${selectedDate === todayIso ? "active" : ""}" data-jdate-pick="${todayIso}">Today</button>
@@ -866,6 +924,15 @@ function openAddJointTransactionSheet(initialType = "expense", existing = null) 
         selectedCategory = e.target.value;
       });
 
+      body.querySelectorAll("[data-jacct-pick]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedAccount = btn.getAttribute("data-jacct-pick");
+          body.querySelectorAll("[data-jacct-pick]").forEach((b) =>
+            b.classList.toggle("active", b.getAttribute("data-jacct-pick") === selectedAccount)
+          );
+        });
+      });
+
       const dateEl = body.querySelector("#jtx-date");
       body.querySelectorAll("[data-jdate-pick]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -910,6 +977,7 @@ function openAddJointTransactionSheet(initialType = "expense", existing = null) 
               category,
               description,
               date: entryDate,
+              account_id: selectedAccount,
               month: AppStore.selectedMonth,
               added_by_name:
                 (AppStore.jointData && AppStore.jointData.display_name) ||

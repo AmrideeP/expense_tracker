@@ -1270,6 +1270,7 @@ window.SupabaseApi = {
           p_description: description,
           p_amount: sbRound(amount),
           p_added_by_name: addedBy,
+          p_account_id: String(body.account_id || "").trim(),
         },
         async () => {
           const { data, error } = await sb
@@ -1314,6 +1315,7 @@ window.SupabaseApi = {
           p_category: String(body.category || "Other").trim() || "Other",
           p_description: description,
           p_amount: sbRound(amount),
+          p_account_id: body.account_id !== undefined ? String(body.account_id || "").trim() : null,
         },
         async () => {
           const { data, error } = await sb
