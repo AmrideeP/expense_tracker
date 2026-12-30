@@ -383,6 +383,7 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
     ? getTxCycleMonth(existing)
     : defaultCycleMonthForDate(selectedDate, AppStore.activeCycleMonth);
   let cycleManuallyPicked = isEdit && Boolean(existing.cycle_month);
+  let includeInBudget = isEdit ? existing.include_in_budget !== false : true;
   let descriptionDraft = isEdit ? existing.description || "" : "";
   let amountDraft = isEdit ? formatIndianInput(String(existing.amount || "")) : "";
 
@@ -624,6 +625,15 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
               : ""
           }
 
+          ${
+            txType === "expense"
+              ? `<label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" id="tx-include-budget" ${includeInBudget ? "checked" : ""} style="width:16px;height:16px;accent-color:var(--primary);" />
+                  Include in monthly budget
+                </label>`
+              : ""
+          }
+
           <button type="submit" class="btn btn-primary btn-block" id="tx-submit-btn">
             ${
               isEdit
@@ -644,6 +654,9 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
       });
       descInput?.addEventListener("input", (e) => {
         descriptionDraft = e.target.value;
+      });
+      body.querySelector("#tx-include-budget")?.addEventListener("change", (e) => {
+        includeInBudget = Boolean(e.target.checked);
       });
       if (!isEdit) setTimeout(() => amtInput?.focus(), 60);
 
@@ -819,6 +832,7 @@ function openAddTransactionSheet(initialType = "expense", existing = null) {
               account_id: selectedAccount,
               to_account_id: isTransfer ? selectedToAccount : "",
               cycle_month: cycleOverride,
+              include_in_budget: txType === "expense" ? includeInBudget : true,
             }),
           });
           AppStore.txData = res;

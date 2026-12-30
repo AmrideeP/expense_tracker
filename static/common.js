@@ -202,15 +202,20 @@ function computeMonthRolloverSummary(transactions, monthKey) {
   let opening = 0;
   let income = 0;
   let expenses = 0;
+  let budgetExpenses = 0;
   const periodTx = [];
 
   for (const tx of allTx) {
     if (!tx) continue;
     const amt = Number(tx.amount) || 0;
+    const countsInBudget = tx.include_in_budget !== false;
     if (isAll) {
       periodTx.push(tx);
       if (tx.type === "income") income += amt;
-      else if (tx.type === "expense") expenses += amt;
+      else if (tx.type === "expense") {
+        expenses += amt;
+        if (countsInBudget) budgetExpenses += amt;
+      }
       continue;
     }
 
@@ -223,13 +228,17 @@ function computeMonthRolloverSummary(transactions, monthKey) {
     } else if (cm === monthKey) {
       periodTx.push(tx);
       if (tx.type === "income") income += amt;
-      else if (tx.type === "expense") expenses += amt;
+      else if (tx.type === "expense") {
+        expenses += amt;
+        if (countsInBudget) budgetExpenses += amt;
+      }
     }
   }
 
   const opening_rollover = isAll ? 0 : roundMoney(opening);
   const monthIncome = roundMoney(income);
   const monthExpenses = roundMoney(expenses);
+  const monthBudgetExpenses = roundMoney(budgetExpenses);
   const net = roundMoney(monthIncome - monthExpenses);
   const closing_balance = roundMoney(opening_rollover + monthIncome - monthExpenses);
 
@@ -238,6 +247,7 @@ function computeMonthRolloverSummary(transactions, monthKey) {
     opening_rollover,
     income: monthIncome,
     expenses: monthExpenses,
+    budget_expenses: monthBudgetExpenses,
     net,
     closing_balance,
   };
