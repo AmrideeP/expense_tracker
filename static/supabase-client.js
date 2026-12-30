@@ -608,6 +608,7 @@ window.SupabaseApi = {
         !isTransfer && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
       const fromAccountId = String(body.account_id || "");
       const toAccountId = isTransfer ? String(body.to_account_id || "") : "";
+      const includeInBudget = txType === "expense" ? body.include_in_budget !== false : true;
       const category = isTransfer ? "Transfer" : body.category || "Other";
       const description = isTransfer
         ? String(body.description || "").trim() || "Fund Transfer"
@@ -631,6 +632,7 @@ window.SupabaseApi = {
           p_account_id: fromAccountId,
           p_cycle_month: cycleMonth,
           p_to_account_id: toAccountId,
+          p_include_in_budget: includeInBudget,
         },
         async () => {
           const uid = await getCurrentUserId();
@@ -647,6 +649,7 @@ window.SupabaseApi = {
               account_id: accountId,
               to_account_id: toAccountId,
               cycle_month: cycleMonth,
+              include_in_budget: includeInBudget,
             })
             .select()
             .single();
@@ -667,6 +670,7 @@ window.SupabaseApi = {
         !isTransfer && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawCycle) && rawCycle !== dateMonth ? rawCycle : null;
       const fromAccountId = String(body.account_id || "");
       const toAccountId = isTransfer ? String(body.to_account_id || "") : "";
+      const includeInBudget = txType === "expense" ? body.include_in_budget !== false : true;
       const category = isTransfer ? "Transfer" : body.category || "Other";
       const description = isTransfer
         ? String(body.description || "").trim() || "Fund Transfer"
@@ -691,6 +695,7 @@ window.SupabaseApi = {
           p_account_id: fromAccountId,
           p_cycle_month: cycleMonth,
           p_to_account_id: toAccountId,
+          p_include_in_budget: includeInBudget,
         },
         async () => {
           await assertTxNotLinked(txId);
@@ -714,6 +719,7 @@ window.SupabaseApi = {
               account_id: accountId,
               to_account_id: toAccountId,
               cycle_month: cycleMonth,
+              include_in_budget: includeInBudget,
             })
             .eq("id", txId)
             .select()

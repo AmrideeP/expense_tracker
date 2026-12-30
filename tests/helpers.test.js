@@ -207,6 +207,19 @@ describe("computeMonthRolloverSummary", () => {
     assert.equal(all.closing_balance, 150.3);
     assert.equal(all.periodTx.length, 4);
   });
+
+  it("excludes include_in_budget=false expenses from budget_expenses only", () => {
+    const txs = [
+      { date: "2027-01-01", type: "income", amount: 100000 },
+      { date: "2027-01-02", type: "expense", amount: 14000, include_in_budget: true },
+      { date: "2027-01-03", type: "expense", amount: 20000, include_in_budget: false },
+      { date: "2027-01-04", type: "expense", amount: 6000 }, // legacy unset -> counted
+    ];
+    const jan = h.computeMonthRolloverSummary(txs, "2027-01");
+    assert.equal(jan.expenses, 40000);
+    assert.equal(jan.budget_expenses, 20000);
+    assert.equal(jan.closing_balance, 60000);
+  });
 });
 
 describe("sortBankAccounts", () => {

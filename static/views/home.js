@@ -59,13 +59,17 @@ function renderTransactionRow(tx, showActions = false) {
     !isTransfer && cycleMonth && cycleMonth !== dateMonth
       ? ` <span class="joint-author-badge">${escapeHtml(formatShortMonthLabel(cycleMonth))} cycle</span>`
       : "";
+  const offBudgetBadge =
+    tx.type === "expense" && tx.include_in_budget === false
+      ? ` <span class="joint-author-badge">Off budget</span>`
+      : "";
 
   return `
     <div class="tx-item" data-tx-id="${escapeHtml(tx.id)}">
       <div class="tx-item-icon" style="background:${meta.bg};color:${meta.color};">${meta.emoji}</div>
       <div class="tx-item-body">
         <div class="tx-item-title">${escapeHtml(tx.description)}</div>
-        <div class="tx-item-sub">${subParts.join(" · ")}${cycleBadge}</div>
+        <div class="tx-item-sub">${subParts.join(" · ")}${cycleBadge}${offBudgetBadge}</div>
       </div>
       <div class="tx-item-right">
         <div class="tx-amount tabular ${escapeHtml(tx.type)}">${sign}${formatCurrency(tx.amount)}</div>
@@ -101,6 +105,7 @@ function renderHomeView(container) {
   const opening = summary.opening_rollover;
   const income = summary.income;
   const expenses = summary.expenses;
+  const budgetExpenses = Number(summary.budget_expenses ?? expenses);
   const balance = summary.closing_balance;
   const prevMonthLabel =
     monthKey === "all" ? "" : formatShortMonthLabel(shiftMonthKey(monthKey, -1));
@@ -124,8 +129,8 @@ function renderHomeView(container) {
   let budgetHtml = "";
   if (monthKey !== "all") {
     if (budget > 0) {
-      const pct = Math.min(100, Math.round((expenses / budget) * 100));
-      const remaining = roundMoney(budget - expenses);
+      const pct = Math.min(100, Math.round((budgetExpenses / budget) * 100));
+      const remaining = roundMoney(budget - budgetExpenses);
       budgetHtml = `
         <div class="hero-budget-bar">
           <div class="hero-budget-meta">
@@ -202,7 +207,7 @@ function renderHomeView(container) {
   const gauge =
     monthKey === "all"
       ? { hasBudget: false, remainingPct: 0, tone: "none" }
-      : computeBudgetGaugeState(expenses, budget);
+      : computeBudgetGaugeState(budgetExpenses, budget);
   const fillClasses = [
     "bank-liquid-fill",
     gauge.remainingPct <= 1 ? "is-empty" : "",
