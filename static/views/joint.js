@@ -6,6 +6,13 @@ const JointUiState = {
   statsMode: "expense", // expense | income
 };
 
+function syncPersonalCachesAfterJointMutation() {
+  AppStore.assetsData = null;
+  if (AppStore.txData) {
+    AppStore.refreshTransactions().catch(() => {});
+  }
+}
+
 function shortAuthorName(fullName) {
   const s = String(fullName || "").trim();
   if (!s) return "";
@@ -177,6 +184,7 @@ function renderJointListOnly(container, data) {
           { method: "DELETE" }
         );
         AppStore.jointData = res;
+        syncPersonalCachesAfterJointMutation();
         renderJointHomeView(container);
         showToast("Joint entry moved to Trash", false, {
           label: "Undo",
@@ -187,6 +195,7 @@ function renderJointListOnly(container, data) {
                 body: JSON.stringify({ month: AppStore.selectedMonth }),
               });
               AppStore.jointData = undoRes;
+              syncPersonalCachesAfterJointMutation();
               renderCurrentRoute();
               showToast("Joint entry restored");
             } catch (err) {
@@ -209,6 +218,7 @@ function renderJointListOnly(container, data) {
           body: JSON.stringify({ month: AppStore.selectedMonth }),
         });
         AppStore.jointData = res;
+        syncPersonalCachesAfterJointMutation();
         renderJointHomeView(container);
         showToast("Joint entry restored");
       } catch (err) {
@@ -352,11 +362,18 @@ async function renderJointHomeView(container) {
         <button type="button" id="joint-edit-settings" style="background:rgba(255,255,255,0.16);border:none;color:#fff;border-radius:999px;padding:3px 10px;font-size:0.72rem;font-weight:700;cursor:pointer;">Edit</button>
       </div>
       <div class="hero-balance tabular">${formatCurrency(balance)}</div>
-      ${
-        monthKey !== "all"
-          ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
-          : ""
-      }
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:${monthKey !== "all" || (data.household && data.household.linked_account_name) ? "12px" : "0"};">
+        ${
+          monthKey !== "all"
+            ? `<div class="rollover-pill tabular" style="margin-bottom:0;">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
+            : ""
+        }
+        ${
+          data.household && data.household.linked_account_name
+            ? `<div class="rollover-pill" style="margin-bottom:0;">🏦 ${escapeHtml(data.household.linked_account_name)}</div>`
+            : ""
+        }
+      </div>
       <div class="hero-stats">
         <div class="hero-stat-pill">
           <div class="hero-stat-label">↓ Income</div>
@@ -606,12 +623,35 @@ async function renderJointStatsView(container) {
   });
 }
 
-function openJointBudgetSheet(jointData) {
+async function openJointBudgetSheet(jointData) {
   const household = (jointData && jointData.household) || jointData || {};
   const currentName = household.name || "Joint Account";
   const currentBudget = Number(household.monthly_budget) || 0;
   const currentDisplayName = (jointData && jointData.display_name) || (AppStore.profile && AppStore.profile.name) || "";
   const members = (jointData && Array.isArray(jointData.members) && jointData.members) || [];
+  const currentUserId = (jointData && jointData.current_user_id) || "";
+  const linkedId = String(household.linked_account_id || "").trim();
+  const linkedOwnerId = String(household.linked_account_owner_id || "").trim();
+  const linkedName = String(household.linked_account_name || "").trim();
+
+  await AppStore.ensurePersonalLoaded().catch(() => null);
+  const banks = sortBankAccounts(AppStore.txData && AppStore.txData.bank_accounts);
+  const defaultBank = banks.find((b) => b.is_default) || null;
+  const linkedByOtherMember = Boolean(
+    linkedId && linkedOwnerId && currentUserId && linkedOwnerId !== currentUserId
+  );
+  const ownerMember = linkedByOtherMember
+    ? members.find((m) => String(m.user_id) === linkedOwnerId)
+    : null;
+  const ownerLabel = shortAuthorName(ownerMember && ownerMember.display_name) || "member";
+  const ownLinkedFound = !linkedByOtherMember && linkedId && banks.some((b) => String(b.id) === linkedId);
+  const initialAcctValue = linkedByOtherMember
+    ? "__keep__"
+    : ownLinkedFound
+    ? linkedId
+    : !linkedId && defaultBank
+    ? String(defaultBank.id)
+    : "none";
 
   openSheet("Joint Account Settings", (body) => {
     body.innerHTML = `
@@ -627,6 +667,26 @@ function openJointBudgetSheet(jointData) {
         <div>
           <label class="field-label" for="js-budget">Monthly Spending Limit (₹, optional)</label>
           <input class="input tabular" id="js-budget" inputmode="decimal" value="${currentBudget ? formatIndianInput(String(currentBudget)) : ""}" placeholder="e.g. 15,000" />
+        </div>
+        <div>
+          <label class="field-label" for="js-linked-acct">Linked Personal Bank Account</label>
+          <select class="select" id="js-linked-acct">
+            ${
+              linkedByOtherMember
+                ? `<option value="__keep__" selected>${escapeHtml(linkedName || "Linked Bank")} (linked by ${escapeHtml(ownerLabel)})</option>`
+                : ""
+            }
+            ${banks
+              .map(
+                (b) =>
+                  `<option value="${escapeHtml(b.id)}" ${initialAcctValue === String(b.id) ? "selected" : ""}>${escapeHtml(b.name)}${b.is_default ? " (Default)" : ""} — ${escapeHtml(formatCurrency(b.amount))}</option>`
+              )
+              .join("")}
+            <option value="none" ${initialAcctValue === "none" ? "selected" : ""}>None (Don't adjust any bank account)</option>
+          </select>
+          <p style="margin:6px 0 0;font-size:0.76rem;color:var(--muted);">
+            New, edited, and deleted joint entries adjust this bank balance automatically — without adding entries to Personal. Past entries stay untouched.
+          </p>
         </div>
         ${
           members.length
@@ -648,6 +708,7 @@ function openJointBudgetSheet(jointData) {
       </form>
     `;
     const budgetEl = body.querySelector("#js-budget");
+    const acctEl = body.querySelector("#js-linked-acct");
     attachIndianCommaFormatter(budgetEl);
 
     body.querySelector("#joint-settings-form").addEventListener("submit", async (e) => {
@@ -658,15 +719,20 @@ function openJointBudgetSheet(jointData) {
         showToast("Enter a valid monthly limit", true);
         return;
       }
+      const chosenAcct = acctEl ? String(acctEl.value || "").trim() : "__keep__";
+      const payload = {
+        name: body.querySelector("#js-name").value.trim(),
+        display_name: body.querySelector("#js-display-name").value.trim(),
+        monthly_budget: budgetNum > 0 ? roundMoney(budgetNum) : 0,
+        month: AppStore.selectedMonth,
+      };
+      if (chosenAcct !== "__keep__") {
+        payload.linked_account_id = chosenAcct;
+      }
       try {
         const res = await apiFetch("/api/joint/budget", {
           method: "POST",
-          body: JSON.stringify({
-            name: body.querySelector("#js-name").value.trim(),
-            display_name: body.querySelector("#js-display-name").value.trim(),
-            monthly_budget: budgetNum > 0 ? roundMoney(budgetNum) : 0,
-            month: AppStore.selectedMonth,
-          }),
+          body: JSON.stringify(payload),
         });
         AppStore.jointData = res;
         closeSheet();
@@ -852,6 +918,7 @@ function openAddJointTransactionSheet(initialType = "expense", existing = null) 
             }),
           });
           AppStore.jointData = res;
+          syncPersonalCachesAfterJointMutation();
           closeSheet();
           renderCurrentRoute();
           const entryMonth = entryDate.slice(0, 7);

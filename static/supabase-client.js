@@ -444,13 +444,20 @@ async function getJointSummary(monthKey) {
 
   let rows = null;
   if (membership) {
-    const { data, error } = await sb
-      .from("joint_transactions")
-      .select("*")
-      .eq("household_id", membership.household.id)
-      .order("date", { ascending: false })
-      .order("created_at", { ascending: false });
+    const [{ data: freshHousehold, error: fhErr }, { data, error }] = await Promise.all([
+      sb.from("households").select("*").eq("id", membership.household.id).maybeSingle(),
+      sb
+        .from("joint_transactions")
+        .select("*")
+        .eq("household_id", membership.household.id)
+        .order("date", { ascending: false })
+        .order("created_at", { ascending: false }),
+    ]);
     if (error) throw new Error(error.message);
+    if (!fhErr && freshHousehold) {
+      membership = { ...membership, household: freshHousehold };
+      cachedJointMembership = membership;
+    }
     rows = data || [];
   } else {
     // Cold path: fetch own membership row first, then household, members, and transactions in parallel (2 hops total)
@@ -538,6 +545,7 @@ async function getJointSummary(monthKey) {
   return recomputeJointSummary(
     {
       linked: true,
+      current_user_id: membership.user_id,
       household: membership.household,
       display_name: membership.display_name,
       members: membership.members,
@@ -1230,21 +1238,36 @@ window.SupabaseApi = {
       if (!description) throw new Error("Description is required.");
       const addedBy = String(body.added_by_name || membership.display_name || "").trim();
 
-      const { data: inserted, error } = await sb
-        .from("joint_transactions")
-        .insert({
-          household_id: membership.household.id,
-          user_id: membership.user_id,
-          added_by_name: addedBy,
-          date: body.date,
-          type: txType,
-          category: String(body.category || "Other").trim() || "Other",
-          description,
-          amount: sbRound(amount),
-        })
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
+      const inserted = await callRpcOrFallback(
+        "create_joint_transaction",
+        {
+          p_household_id: membership.household.id,
+          p_date: body.date,
+          p_type: txType,
+          p_category: String(body.category || "Other").trim() || "Other",
+          p_description: description,
+          p_amount: sbRound(amount),
+          p_added_by_name: addedBy,
+        },
+        async () => {
+          const { data, error } = await sb
+            .from("joint_transactions")
+            .insert({
+              household_id: membership.household.id,
+              user_id: membership.user_id,
+              added_by_name: addedBy,
+              date: body.date,
+              type: txType,
+              category: String(body.category || "Other").trim() || "Other",
+              description,
+              amount: sbRound(amount),
+            })
+            .select()
+            .single();
+          if (error) throw new Error(error.message);
+          return data;
+        }
+      );
       return { transaction: inserted, ...(await getJointSummary(body.month || String(body.date || "").slice(0, 7))) };
     }
     if (path.startsWith("/api/joint/update/") && method === "POST") {
@@ -1260,20 +1283,34 @@ window.SupabaseApi = {
       const description = String(body.description || "").trim();
       if (!description) throw new Error("Description is required.");
 
-      const { data: updated, error } = await sb
-        .from("joint_transactions")
-        .update({
-          date: body.date,
-          type: txType,
-          category: String(body.category || "Other").trim() || "Other",
-          description,
-          amount: sbRound(amount),
-        })
-        .eq("id", id)
-        .is("deleted_at", null)
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
+      const updated = await callRpcOrFallback(
+        "update_joint_transaction",
+        {
+          p_id: id,
+          p_date: body.date,
+          p_type: txType,
+          p_category: String(body.category || "Other").trim() || "Other",
+          p_description: description,
+          p_amount: sbRound(amount),
+        },
+        async () => {
+          const { data, error } = await sb
+            .from("joint_transactions")
+            .update({
+              date: body.date,
+              type: txType,
+              category: String(body.category || "Other").trim() || "Other",
+              description,
+              amount: sbRound(amount),
+            })
+            .eq("id", id)
+            .is("deleted_at", null)
+            .select()
+            .single();
+          if (error) throw new Error(error.message);
+          return data;
+        }
+      );
       return { transaction: updated, ...(await getJointSummary(body.month || String(body.date || "").slice(0, 7))) };
     }
     if (path === "/api/joint/budget" && method === "POST") {
@@ -1298,6 +1335,19 @@ window.SupabaseApi = {
           cachedJointMembership = {
             ...cachedJointMembership,
             household: { ...cachedJointMembership.household, ...updates },
+          };
+        }
+      }
+      if (body.linked_account_id !== undefined && body.linked_account_id !== "__keep__") {
+        const { data: updatedHh, error: linkErr } = await sb.rpc("set_joint_linked_account", {
+          p_household_id: membership.household.id,
+          p_account_id: String(body.linked_account_id || "").trim(),
+        });
+        if (linkErr) throw new Error(linkErr.message);
+        if (updatedHh && cachedJointMembership && cachedJointMembership.household.id === membership.household.id) {
+          cachedJointMembership = {
+            ...cachedJointMembership,
+            household: updatedHh,
           };
         }
       }
@@ -1346,13 +1396,20 @@ window.SupabaseApi = {
     }
     if (path.startsWith("/api/joint/restore/") && method === "POST") {
       const id = decodeURIComponent(path.replace("/api/joint/restore/", ""));
-      const { data: tx, error } = await sb
-        .from("joint_transactions")
-        .update({ deleted_at: null })
-        .eq("id", id)
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
+      const tx = await callRpcOrFallback(
+        "restore_joint_transaction",
+        { p_id: id },
+        async () => {
+          const { data, error } = await sb
+            .from("joint_transactions")
+            .update({ deleted_at: null })
+            .eq("id", id)
+            .select()
+            .single();
+          if (error) throw new Error(error.message);
+          return data;
+        }
+      );
       if (lastDeletedJointTxId === id) lastDeletedJointTxId = null;
       return { restored: tx, ...(await getJointSummary(body.month)) };
     }
@@ -1369,13 +1426,20 @@ window.SupabaseApi = {
     }
     if (path.startsWith("/api/joint/") && method === "DELETE") {
       const id = decodeURIComponent(path.replace("/api/joint/", ""));
-      const { data: tx, error } = await sb
-        .from("joint_transactions")
-        .update({ deleted_at: new Date().toISOString() })
-        .eq("id", id)
-        .select()
-        .single();
-      if (error) throw new Error(error.message);
+      const tx = await callRpcOrFallback(
+        "soft_delete_joint_transaction",
+        { p_id: id },
+        async () => {
+          const { data, error } = await sb
+            .from("joint_transactions")
+            .update({ deleted_at: new Date().toISOString() })
+            .eq("id", id)
+            .select()
+            .single();
+          if (error) throw new Error(error.message);
+          return data;
+        }
+      );
       lastDeletedJointTxId = id;
       return { deleted_entry: tx, ...(await getJointSummary(parsed.searchParams.get("month"))) };
     }
