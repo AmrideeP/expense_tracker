@@ -209,7 +209,7 @@ function renderHomeView(container) {
       ? { hasBudget: false, remainingPct: 0, tone: "none" }
       : computeBudgetGaugeState(budgetExpenses, budget);
   const fillClasses = [
-    "bank-liquid-fill",
+    "bank-tank-fill",
     gauge.remainingPct <= 1 ? "is-empty" : "",
     gauge.remainingPct >= 99 ? "is-full" : "",
   ]
@@ -227,25 +227,42 @@ function renderHomeView(container) {
       <div class="hero-carousel" id="home-hero-carousel" role="region" aria-label="Summary cards">
         <section class="hero-card hero-carousel-slide" data-slide-index="0">
           <div>
-            <div class="hero-slide-head">
-              <div class="hero-label">${monthKey === "all" ? "Total Net Balance" : `${escapeHtml(formatMonthLabel(monthKey))} Balance`}</div>
-            </div>
-            <div class="hero-balance tabular">${formatCurrency(balance)}</div>
-            <div class="hero-pills-row">
-              ${
-                monthKey !== "all"
-                  ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
-                  : ""
-              }
-              ${
-                defaultBank
-                  ? `<button type="button" class="bank-liquid-pill tabular tone-${gauge.tone}" id="hc-default-bank-pill" title="View in Wallet → Assets${gauge.hasBudget ? ` (${gauge.remainingPct}% budget left)` : ""}">
-                      ${gauge.hasBudget ? `<span class="${fillClasses}" style="width:${gauge.remainingPct}%;"></span>` : ""}
-                      <span class="bank-liquid-content">🏦 <span id="hc-default-bank-label">${escapeHtml(defaultBank.name)}: ${escapeHtml(formatCurrency(defaultBank.amount))}</span></span>
-                    </button>`
-                  : ""
-              }
-            </div>
+            ${
+              defaultBank
+                ? `<button type="button" class="bank-tank tone-${gauge.tone}" id="hc-default-bank-pill" title="View in Wallet → Assets${gauge.hasBudget ? ` (${gauge.remainingPct}% budget left)` : ""}">
+                    ${gauge.hasBudget ? `<span class="${fillClasses}" style="width:${gauge.remainingPct}%;"></span>` : ""}
+                    <span class="bank-tank-content">
+                      <span class="bank-tank-head">
+                        <span class="bank-tank-label" id="hc-default-bank-name">🏦 ${escapeHtml(defaultBank.name)} Balance</span>
+                        ${
+                          gauge.hasBudget
+                            ? `<span class="bank-tank-badge tabular">${gauge.remainingPct <= 0 ? "Budget empty" : `${gauge.remainingPct}% left`}</span>`
+                            : ""
+                        }
+                      </span>
+                      <span class="bank-tank-balance tabular" id="hc-default-bank-amount">${escapeHtml(formatCurrency(defaultBank.amount))}</span>
+                    </span>
+                  </button>
+                  <div class="hero-pills-row">
+                    ${
+                      monthKey !== "all"
+                        ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
+                        : ""
+                    }
+                    <div class="ledger-fixed-pill tabular">📒 ${monthKey === "all" ? "Total Net" : "Ledger"}: ${balance >= 0 ? "" : "-"}${formatCurrency(Math.abs(balance))}</div>
+                  </div>`
+                : `<div class="hero-slide-head">
+                    <div class="hero-label">${monthKey === "all" ? "Total Net Balance" : `${escapeHtml(formatMonthLabel(monthKey))} Balance`}</div>
+                  </div>
+                  <div class="hero-balance tabular">${formatCurrency(balance)}</div>
+                  <div class="hero-pills-row">
+                    ${
+                      monthKey !== "all"
+                        ? `<div class="rollover-pill tabular">↩ Rolled over from ${escapeHtml(prevMonthLabel)}: ${opening >= 0 ? "" : "-"}${formatCurrency(Math.abs(opening))}</div>`
+                        : ""
+                    }
+                  </div>`
+            }
           </div>
           <div>
             <div class="hero-stats">
@@ -548,9 +565,13 @@ function renderHomeView(container) {
         if (elInv) elInv.textContent = formatCurrency(a.investmentsTotal);
         const freshBanks = sortBankAccounts(freshAssets.bank_accounts || []);
         const freshDef = freshBanks.find((b) => b.is_default) || freshBanks[0] || null;
-        const elDefLabel = container.querySelector("#hc-default-bank-label");
-        if (freshDef && elDefLabel) {
-          elDefLabel.textContent = `${freshDef.name}: ${formatCurrency(freshDef.amount)}`;
+        const elDefName = container.querySelector("#hc-default-bank-name");
+        const elDefAmount = container.querySelector("#hc-default-bank-amount");
+        if (freshDef && elDefName) {
+          elDefName.textContent = `🏦 ${freshDef.name} Balance`;
+        }
+        if (freshDef && elDefAmount) {
+          elDefAmount.textContent = formatCurrency(freshDef.amount);
         }
       }
       const d = computeDebtCardValues(freshDebts);
